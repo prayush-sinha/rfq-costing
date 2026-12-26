@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import Papa from "papaparse";
-import ExcelJS from "exceljs";
+import { readSheet } from "read-excel-file/browser";
 import { importPastQuoteRows, queryPastQuotes, ImportResult } from "./import-actions";
 import { StatusBanner } from "@/components/ui/StatusBanner";
 
@@ -84,30 +84,27 @@ export function QuotesClient({ initialData, knownMaterials, userRole: _userRole 
       let rows: Record<string, string>[] = [];
 
       if (isExcel) {
-        const arrayBuffer = await file.arrayBuffer();
-        const workbook = new ExcelJS.Workbook();
-        await workbook.xlsx.load(arrayBuffer);
-        const worksheet = workbook.worksheets[0];
-
-        const headers: string[] = [];
-        worksheet.eachRow((row, rowNumber) => {
-          if (rowNumber === 1) {
-            row.eachCell((cell) => {
-              headers.push(String(cell.value || "").trim().toLowerCase());
-            });
-          } else {
+        const sheetRows = await readSheet(file);
+        if (sheetRows.length > 0) {
+          const headers = sheetRows[0].map((cell) => String(cell ?? "").trim().toLowerCase());
+          for (let r = 1; r < sheetRows.length; r++) {
             const rowObj: Record<string, string> = {};
-            row.eachCell((cell, colNumber) => {
-              const header = headers[colNumber - 1];
-              if (header) {
-                rowObj[header] = String(cell.value ?? "").trim();
+            const cells = sheetRows[r];
+            for (let c = 0; c < headers.length; c++) {
+              const header = headers[c];
+              if (!header) continue;
+              const val = cells[c];
+              if (val instanceof Date) {
+                rowObj[header] = val.toISOString().slice(0, 10);
+              } else {
+                rowObj[header] = String(val ?? "").trim();
               }
-            });
-            if (Object.keys(rowObj).length > 0) {
+            }
+            if (Object.values(rowObj).some((v) => v.length > 0)) {
               rows.push(rowObj);
             }
           }
-        });
+        }
       } else {
         const text = await file.text();
         const parsed = Papa.parse<Record<string, string>>(text, {

@@ -4,7 +4,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.0-blue?logo=typescript)](https://www.typescriptlang.org/)
 [![Next.js](https://img.shields.io/badge/Next.js-16.4.5_Turbopack-black?logo=next.js)](https://nextjs.org/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16_Neon-336791?logo=postgresql)](https://neon.tech/)
-[![Vitest](https://img.shields.io/badge/Vitest-143%2F143_Passing-success?logo=vitest)](https://vitest.dev/)
+[![Vitest](https://img.shields.io/badge/Vitest-153%2F153_Passing-success?logo=vitest)](https://vitest.dev/)
 [![ESLint](https://img.shields.io/badge/ESLint-0_Warnings-blueviolet?logo=eslint)](https://eslint.org/)
 
 **GitHub Repository:** [https://github.com/prayush-sinha/rfq-costing](https://github.com/prayush-sinha/rfq-costing)  
@@ -58,7 +58,7 @@ For evaluators coming from **Configure-Price-Quote (CPQ)** and **Production Supp
 | **Document Generation** | `@react-pdf/renderer` commercial GST PDFs rendered strictly from immutable `quote_snapshots` rows (`GET /api/quotes/:id/pdf`). |
 | **Live Support & Diagnostics** | In-app `/diagnostics` console showing live DB probe latency, `pg_trigger` enforcement introspection, AI quota/fallback mode, 15-min auth lockouts, and searchable `audit_log`. |
 | **Observability & Tracing** | `GET /api/health` returns `{ status, dbLatencyMs, uptimeSeconds, requestId, checks }`; `src/lib/logger.ts` emits structured JSON logs with automatic secret/PII redaction and `x-request-id` correlation via `src/proxy.ts`. |
-| **Secure Demo Access** | Server-gated 1-click **Estimator** / **Sales Head** sign-in and Navbar role switcher strictly behind `NEXT_PUBLIC_DEMO_MODE=true` (zero password hardcoded in client JS). |
+| **Secure Demo Access** | Server-gated 1-click **Estimator** / **Sales Head** sign-in and Navbar role switcher strictly behind `DEMO_MODE=true` (zero password hardcoded in client JS). |
 
 ---
 
@@ -80,9 +80,11 @@ For evaluators coming from **Configure-Price-Quote (CPQ)** and **Production Supp
 ```bash
 git clone https://github.com/prayush-sinha/rfq-costing.git
 cd rfq-costing
+cp .env.example .env
+# Set AUTH_SECRET and DEMO_PASSWORD in .env (required — no hardcoded secrets in compose)
 docker compose up --build
 ```
-Starts PostgreSQL 16, runs migrations + seeds via `db-init`, and boots the standalone app with healthchecks at **[http://localhost:3000](http://localhost:3000)** (with 1-click demo role switching enabled).
+Starts PostgreSQL 16, runs migrations + idempotent seed via `db-init`, and boots the standalone app with healthchecks at **[http://localhost:3000](http://localhost:3000)** (with 1-click demo role switching enabled when `DEMO_MODE=true`).
 
 ### Option B: Local Node.js Setup
 ### Prerequisites
@@ -114,7 +116,7 @@ Visit **[http://localhost:3000](http://localhost:3000)** in your browser.
 
 ---
 
-## 5. Seed Accounts & Roles
+## 6. Seed Accounts & Roles
 
 | Role | Email Address | Password | Permissions |
 |---|---|---|---|
@@ -125,11 +127,11 @@ Visit **[http://localhost:3000](http://localhost:3000)** in your browser.
 
 ---
 
-## 6. Verification & Test Suite
+## 7. Verification & Test Suite
 
 Run the full verification suite:
 ```bash
-# 1. Run full test suite (143/143 passing)
+# 1. Run full test suite (153/153 passing)
 npm test
 
 # 2. Strict TypeScript typecheck (0 errors)
@@ -138,18 +140,17 @@ npm run typecheck
 # 3. ESLint check (0 errors, 0 warnings)
 npm run lint
 
-# 4. Production build (11/11 routes clean)
+# 4. Production build (12/12 routes clean)
 npm run build
 ```
 
 ### Test Suite Summary:
 ```
- Test Files  26 passed (26)
-      Tests  143 passed (143)
-   Duration  304s
+ Test Files  29 passed (29)
+      Tests  153 passed (153)
 ```
 
-All 26 test suites pass against fresh PostgreSQL 16 after applying all migrations:
+All 29 test suites pass against fresh PostgreSQL 16 after applying all migrations:
 - `engine.test.ts` (18 tests) — Precision costing math, margin markup, half-up rounding
 - `price-part.test.ts` (5 tests) — Material, machine, setup, tooling amortization
 - `schema.test.ts` (21 tests) — Database checks, scrap $\le$ 0.5, sequence uniqueness
@@ -161,11 +162,11 @@ All 26 test suites pass against fresh PostgreSQL 16 after applying all migration
 - `guards.test.ts` & `throttle.test.ts` (7 tests) — RBAC and brute-force protection
 - `import-actions.test.ts` & `parse-rows.test.ts` (10 tests) — CSV/Excel historical batch importer
 - `pdf.test.ts` (1 test) — Official PDF quotation rendering
-- `route.test.ts`, `urgency.test.ts`, `dates.test.ts` (11 tests) — Health, SLA urgency, IST timezone
+- `route.test.ts`, `urgency.test.ts`, `dates.test.ts`, `logger.test.ts`, `demo.test.ts`, `case-study.test.ts` — Health (200/503), SLA urgency, IST timezone, JSON logger redaction, demo gate, case study PDF
 
 ---
 
-## 7. Submission Package
+## 8. Submission Package
 
 A clean submission archive is packaged with POSIX forward-slash separators:
 - **Archive:** `rfq-costing-submission.zip` (337 KB)

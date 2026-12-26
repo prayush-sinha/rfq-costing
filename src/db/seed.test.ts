@@ -69,12 +69,30 @@ describe("database seed", () => {
     expect(liftArm.rows.length).toBe(1);
     expect(Number(liftArm.rows[0].tooling_cost)).toBe(800000);
 
-    // Run seed a second time to verify idempotency
+    const partCount1 = parseInt((await pool.query("SELECT COUNT(*) FROM parts")).rows[0].count, 10);
+    const quoteCount1 = parseInt((await pool.query("SELECT COUNT(*) FROM quotes")).rows[0].count, 10);
+    const snapCount1 = parseInt(
+      (await pool.query("SELECT COUNT(*) FROM quote_snapshots")).rows[0].count,
+      10
+    );
+    expect(snapCount1).toBe(1);
+
+    // Run seed a second time to verify idempotency across rfqs, parts, quotes, and snapshots
     await seedDatabase(pool);
 
     const rfqCountRes2 = await pool.query("SELECT COUNT(*) FROM rfqs");
     const rfqCount2 = parseInt(rfqCountRes2.rows[0].count, 10);
     expect(rfqCount2).toBe(rfqCount1);
+
+    const partCount2 = parseInt((await pool.query("SELECT COUNT(*) FROM parts")).rows[0].count, 10);
+    const quoteCount2 = parseInt((await pool.query("SELECT COUNT(*) FROM quotes")).rows[0].count, 10);
+    const snapCount2 = parseInt(
+      (await pool.query("SELECT COUNT(*) FROM quote_snapshots")).rows[0].count,
+      10
+    );
+    expect(partCount2).toBe(partCount1);
+    expect(quoteCount2).toBe(quoteCount1);
+    expect(snapCount2).toBe(snapCount1);
 
     const en8RatesAfter = await pool.query(
       "SELECT COUNT(*) FROM rate_materials WHERE grade = 'EN8'"

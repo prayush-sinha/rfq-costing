@@ -15,7 +15,7 @@ export type DemoRole = keyof typeof DEMO_ACCOUNTS;
 
 export function isDemoModeEnabled(): boolean {
   return (
-    process.env.NEXT_PUBLIC_DEMO_MODE === "true" &&
+    process.env.DEMO_MODE === "true" &&
     Boolean(process.env.DEMO_PASSWORD && process.env.DEMO_PASSWORD.trim().length > 0)
   );
 }

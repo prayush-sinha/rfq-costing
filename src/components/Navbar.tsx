@@ -19,13 +19,16 @@ export function Navbar({ user, demoMode = false, pendingApprovalsCount = 0 }: Na
   const pathname = usePathname();
   const router = useRouter();
   const [switchingRole, setSwitchingRole] = useState(false);
+  const [switchError, setSwitchError] = useState<string | null>(null);
 
   const navLinks = [
     { href: "/rfqs", label: "RFQs" },
     { href: "/rates", label: "Rate Masters" },
     { href: "/approvals", label: "Approvals", badge: pendingApprovalsCount },
     { href: "/quotes", label: "Past Quotes" },
-    { href: "/diagnostics", label: "System Health", dot: true },
+    ...(user?.role === "sales_head"
+      ? [{ href: "/diagnostics", label: "System Health", dot: true }]
+      : []),
   ];
 
   const otherRole = user?.role === "sales_head" ? "estimator" : "sales_head";
@@ -34,14 +37,21 @@ export function Navbar({ user, demoMode = false, pendingApprovalsCount = 0 }: Na
   const handleSwitchRole = async () => {
     if (!demoMode || !user) return;
     setSwitchingRole(true);
+    setSwitchError(null);
     try {
       const res = await demoSignIn(otherRole);
       if (res.ok) {
-        router.refresh();
         if (otherRole === "sales_head" && pathname === "/rfqs") {
           router.push("/approvals");
+        } else if (otherRole === "estimator" && pathname.startsWith("/diagnostics")) {
+          router.push("/rfqs");
         }
+        router.refresh();
+      } else {
+        setSwitchError(res.error || "Unable to switch demo role.");
       }
+    } catch {
+      setSwitchError("Unable to switch demo role.");
     } finally {
       setSwitchingRole(false);
     }
@@ -197,6 +207,22 @@ export function Navbar({ user, demoMode = false, pendingApprovalsCount = 0 }: Na
           </button>
         )}
       </nav>
+      {switchError && (
+        <div
+          role="alert"
+          className="border-t border-red-200 bg-red-50 px-4 py-1.5 text-xs text-red-700 dark:border-red-900 dark:bg-red-950/50 dark:text-red-300 flex items-center justify-between"
+        >
+          <span>{switchError}</span>
+          <button
+            type="button"
+            onClick={() => setSwitchError(null)}
+            aria-label="Dismiss role switch error"
+            className="ml-2 font-mono text-[11px] hover:underline"
+          >
+            ✕
+          </button>
+        </div>
+      )}
     </header>
   );
 }

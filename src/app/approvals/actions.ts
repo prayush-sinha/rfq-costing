@@ -248,13 +248,14 @@ export async function approveQuote(quoteId: number) {
 
     // Idempotency: if already approved, return without error
     if (quote.status === "approved") {
-      logger.info("quote approved and sealed", {
-      route: "approvals.approve",
-      quoteId: quote.id,
-      status: "approved",
-    });
+      logger.info("quote already approved", {
+        route: "approvals.approve",
+        quoteId: quote.id,
+        status: "approved",
+        idempotent: true,
+      });
 
-    return { success: true, status: "approved" as const };
+      return { success: true, status: "approved" as const };
     }
 
     if (quote.status !== "pending_approval") {

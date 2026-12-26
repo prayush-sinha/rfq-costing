@@ -1,8 +1,11 @@
 "use server";
 
+import { z } from "zod";
 import { signIn } from "@/lib/auth";
 import { DEMO_ACCOUNTS, DemoRole, isDemoModeEnabled } from "@/lib/auth/demo";
 import { logger } from "@/lib/logger";
+
+const demoRoleSchema = z.enum(["estimator", "sales_head"]);
 
 export interface DemoSignInResult {
   ok: boolean;
@@ -10,15 +13,18 @@ export interface DemoSignInResult {
   error?: string;
 }
 
-export async function demoSignIn(role: DemoRole): Promise<DemoSignInResult> {
+export async function demoSignIn(rawRole: DemoRole): Promise<DemoSignInResult> {
   if (!isDemoModeEnabled()) {
     return { ok: false, error: "Demo mode is disabled." };
   }
 
-  const account = DEMO_ACCOUNTS[role];
-  if (!account) {
+  const parsed = demoRoleSchema.safeParse(rawRole);
+  if (!parsed.success) {
     return { ok: false, error: "Invalid demo role." };
   }
+
+  const role = parsed.data;
+  const account = DEMO_ACCOUNTS[role];
 
   try {
     await signIn("credentials", {

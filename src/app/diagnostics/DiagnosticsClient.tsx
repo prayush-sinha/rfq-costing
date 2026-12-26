@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { StatusBanner } from "@/components/ui/StatusBanner";
 
 export interface TriggerRow {
   tableName: string;
@@ -25,6 +26,8 @@ export interface TableMetric {
 }
 
 interface DiagnosticsClientProps {
+  dbUp: boolean;
+  errorMessage?: string | null;
   dbLatencyMs: number;
   triggers: TriggerRow[];
   aiMode: "claude" | "regex_fallback";
@@ -36,6 +39,8 @@ interface DiagnosticsClientProps {
 }
 
 export function DiagnosticsClient({
+  dbUp,
+  errorMessage,
   dbLatencyMs,
   triggers,
   aiMode,
@@ -90,16 +95,25 @@ export function DiagnosticsClient({
   });
 
   const enforcedCount = triggers.filter((t) => t.status === "ENFORCED" || t.status === "ACTIVE").length;
+  const triggersHealthy = dbUp && triggers.length > 0 && enforcedCount === triggers.length;
 
   return (
     <div className="space-y-6">
+      {errorMessage && <StatusBanner variant="error" message={errorMessage} />}
+
       {/* Top Health KPI Strip */}
       <section aria-label="System Telemetry Summary" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="rounded-xl border border-zinc-200 bg-white p-4 shadow-xs dark:border-zinc-800 dark:bg-zinc-900">
           <div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-wider text-zinc-500">
             <span>PostgreSQL Probe</span>
-            <span className="inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-400 dark:border-emerald-900">
-              UP
+            <span
+              className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold border ${
+                dbUp
+                  ? "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-400 dark:border-emerald-900"
+                  : "bg-red-50 text-red-700 border-red-200 dark:bg-red-950/40 dark:text-red-300 dark:border-red-900"
+              }`}
+            >
+              {dbUp ? "UP" : "DOWN"}
             </span>
           </div>
           <div className="mt-2 flex items-baseline gap-1.5">
@@ -113,8 +127,14 @@ export function DiagnosticsClient({
         <div className="rounded-xl border border-zinc-200 bg-white p-4 shadow-xs dark:border-zinc-800 dark:bg-zinc-900">
           <div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-wider text-zinc-500">
             <span>DB Integrity Triggers</span>
-            <span className="inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-400 dark:border-emerald-900">
-              ACTIVE
+            <span
+              className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold border ${
+                triggersHealthy
+                  ? "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-400 dark:border-emerald-900"
+                  : "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900"
+              }`}
+            >
+              {triggersHealthy ? "ACTIVE" : "DEGRADED"}
             </span>
           </div>
           <div className="mt-2 flex items-baseline gap-1.5">

@@ -26,8 +26,8 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-rfq_costing}
-      DEMO_PASSWORD: ${DEMO_PASSWORD:-CompanyaDemo2026!}
-    command: sh -c "npm run db:migrate && npm run db:seed:users && npm run db:seed"
+      DEMO_PASSWORD: ${DEMO_PASSWORD:?Set DEMO_PASSWORD in .env}
+    command: sh -c "npm run db:migrate && npm run db:seed"
 
   app:
     build:
@@ -43,10 +43,10 @@ services:
       - "3000:3000"
     environment:
       DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-rfq_costing}
-      AUTH_SECRET: ${AUTH_SECRET:-local-docker-dev-auth-secret-change-in-production-32chars}
+      AUTH_SECRET: ${AUTH_SECRET:?Set AUTH_SECRET in .env}
       AUTH_URL: ${AUTH_URL:-http://localhost:3000}
-      DEMO_PASSWORD: ${DEMO_PASSWORD:-CompanyaDemo2026!}
-      NEXT_PUBLIC_DEMO_MODE: ${NEXT_PUBLIC_DEMO_MODE:-true}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:?Set DEMO_PASSWORD in .env}
+      DEMO_MODE: ${DEMO_MODE:-true}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       AI_DAILY_CAP: ${AI_DAILY_CAP:-20}
 

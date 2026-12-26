@@ -127,6 +127,8 @@ export function CostingLedgerClient({
   const [conflictError, setConflictError] = useState<string | null>(null);
   const [submittingApproval, setSubmittingApproval] = useState(false);
   const [showSubmitDialog, setShowSubmitDialog] = useState(false);
+  const [showRepriceDialog, setShowRepriceDialog] = useState(false);
+  const [repricing, setRepricing] = useState(false);
   const [statusBanner, setStatusBanner] = useState<{ variant: "success" | "error" | "info"; message: string } | null>(null);
 
   const handleSubmitForApproval = () => {
@@ -316,17 +318,30 @@ export function CostingLedgerClient({
     }
   };
 
-  const handleReprice = async () => {
-    if (!confirm("Re-price this quote with current active rate masters? This will update the pinned as-of date.")) return;
+  const handleConfirmReprice = async () => {
+    setRepricing(true);
+    setStatusBanner(null);
     try {
       const res = await repriceWithLatestRates(quote.id);
       if (res?.success) {
         setAsOfDate(res.newAsOfDate);
+        setCurrentVersion((v) => v + 1);
         setNewerRatesBanner(false);
-        window.location.reload();
+        setShowRepriceDialog(false);
+        setStatusBanner({
+          variant: "success",
+          message: `Quote re-priced against active rate masters as of ${res.newAsOfDate}.`,
+        });
+        router.refresh();
       }
     } catch (err: any) {
-      alert(err?.message || "Failed to re-price");
+      setShowRepriceDialog(false);
+      setStatusBanner({
+        variant: "error",
+        message: err?.message || "Failed to re-price quote.",
+      });
+    } finally {
+      setRepricing(false);
     }
   };
 
@@ -345,7 +360,8 @@ export function CostingLedgerClient({
           </div>
           {isEstimator && (
             <button
-              onClick={handleReprice}
+              type="button"
+              onClick={() => setShowRepriceDialog(true)}
               className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 transition-colors shadow-sm whitespace-nowrap"
             >
               Re-price with Latest Rates
@@ -375,6 +391,18 @@ export function CostingLedgerClient({
           onDismiss={() => setStatusBanner(null)}
         />
       )}
+
+      {/* Re-price with Latest Rates Dialog */}
+      <ConfirmDialog
+        open={showRepriceDialog}
+        title="Re-price Quote with Latest Rate Masters?"
+        description="This updates the quote's pinned as-of date to today and recalculates all tiers using the latest published material, machine, and overhead rates."
+        details={`${part.rfqNo} • Current as-of date: ${asOfDate}`}
+        confirmLabel="Re-price Quote"
+        loading={repricing}
+        onConfirm={handleConfirmReprice}
+        onCancel={() => setShowRepriceDialog(false)}
+      />
 
       {/* Submit for Approval Dialog */}
       <ConfirmDialog

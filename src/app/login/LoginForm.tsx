@@ -157,7 +157,7 @@ export function LoginForm({ demoEnabled }: LoginFormProps) {
 
         <div className="relative mt-8 pt-4 border-t border-white/10 flex items-center justify-between text-[10px] font-mono text-zinc-500">
           <span>PostgreSQL 16 + Next.js 16</span>
-          <span>143 Automated Tests</span>
+          <span>153 Automated Tests</span>
         </div>
       </aside>
 

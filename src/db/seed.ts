@@ -6,6 +6,77 @@ import { Pool } from "pg";
 import bcrypt from "bcryptjs";
 import fs from "node:fs";
 import path from "node:path";
+import { buildRateBook } from "../lib/costing/rates";
+import { pricePart } from "../lib/costing/price-part";
+
+async function ensurePart(
+  pool: Pool,
+  rfqId: number,
+  name: string,
+  material: string,
+  grossWtKg: string,
+  scrapPct: string,
+  annualVolume: number,
+  toolingCost: string,
+  toolingYears: string,
+  drawingRef: string
+): Promise<number> {
+  const existing = await pool.query(
+    `SELECT id FROM parts WHERE rfq_id = $1 AND name = $2 LIMIT 1`,
+    [rfqId, name]
+  );
+  if (existing.rows.length > 0) {
+    return existing.rows[0].id;
+  }
+  const inserted = await pool.query(
+    `INSERT INTO parts (rfq_id, name, material, gross_wt_kg, scrap_pct, annual_volume, tooling_cost, tooling_years, drawing_ref)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+     RETURNING id`,
+    [rfqId, name, material, grossWtKg, scrapPct, annualVolume, toolingCost, toolingYears, drawingRef]
+  );
+  return inserted.rows[0].id;
+}
+
+async function ensureQuote(
+  pool: Pool,
+  rfqId: number,
+  status: string,
+  asOfDate: string,
+  extra?: { submitted?: boolean; approvedBy?: number }
+): Promise<number> {
+  const existing = await pool.query(
+    `SELECT id FROM quotes WHERE rfq_id = $1 ORDER BY id ASC LIMIT 1`,
+    [rfqId]
+  );
+  if (existing.rows.length > 0) {
+    return existing.rows[0].id;
+  }
+  if (extra?.approvedBy) {
+    const inserted = await pool.query(
+      `INSERT INTO quotes (rfq_id, status, version, as_of_date, approved_by, approved_at)
+       VALUES ($1, $2, 1, $3, $4, NOW())
+       RETURNING id`,
+      [rfqId, status, asOfDate, extra.approvedBy]
+    );
+    return inserted.rows[0].id;
+  }
+  if (extra?.submitted) {
+    const inserted = await pool.query(
+      `INSERT INTO quotes (rfq_id, status, version, as_of_date, submitted_at)
+       VALUES ($1, $2, 1, $3, NOW())
+       RETURNING id`,
+      [rfqId, status, asOfDate]
+    );
+    return inserted.rows[0].id;
+  }
+  const inserted = await pool.query(
+    `INSERT INTO quotes (rfq_id, status, version, as_of_date)
+     VALUES ($1, $2, 1, $3)
+     RETURNING id`,
+    [rfqId, status, asOfDate]
+  );
+  return inserted.rows[0].id;
+}
 
 export async function seedDatabase(pool: Pool) {
   // 1. Seed Users (Rule 15: demo password comes strictly from DEMO_PASSWORD env var)
@@ -118,40 +189,33 @@ export async function seedDatabase(pool: Pool) {
   );
   const rfq1Id = rfq1Res.rows[0].id;
 
-  const part1Res = await pool.query(
-    `INSERT INTO parts (rfq_id, name, material, gross_wt_kg, scrap_pct, annual_volume, tooling_cost, tooling_years, drawing_ref)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-     ON CONFLICT DO NOTHING
-     RETURNING id`,
-    [rfq1Id, "Rear wheel spindle", "EN8", "0.610", "0.0800", 180000, "0", "2.0", "DWG-SPINDLE-REV2"]
+  const part1Id = await ensurePart(
+    pool,
+    rfq1Id,
+    "Rear wheel spindle",
+    "EN8",
+    "0.610",
+    "0.0800",
+    180000,
+    "0",
+    "2.0",
+    "DWG-SPINDLE-REV2"
   );
-  const part1Id = part1Res.rows[0]?.id;
-  if (part1Id) {
-    await pool.query(
-      `INSERT INTO routing_ops (part_id, seq, op_name, machine_code, cycle_min, setup_min)
-       VALUES ($1, $2, $3, $4, $5, $6)
-       ON CONFLICT (part_id, seq) DO NOTHING`,
-      [part1Id, 1, "Turning & Facing", "M-850", "3.200", "45.00"]
-    );
-
-    const q1Res = await pool.query(
-      `INSERT INTO quotes (rfq_id, status, version, as_of_date)
-       VALUES ($1, $2, $3, $4)
-       RETURNING id`,
-      [rfq1Id, "draft", 1, "2026-11-04"]
-    );
-    const q1Id = q1Res.rows[0]?.id;
-    if (q1Id) {
-      await pool.query(
-        `INSERT INTO quote_part_tiers (quote_id, part_id, tier_no, volume, lot_size, margin_pct)
-         VALUES ($1, $2, 1, 90000, 7500, '0.1200'),
-                ($1, $2, 2, 180000, 15000, '0.1200'),
-                ($1, $2, 3, 360000, 30000, '0.1200')
-         ON CONFLICT (quote_id, part_id, tier_no) DO NOTHING`,
-        [q1Id, part1Id]
-      );
-    }
-  }
+  await pool.query(
+    `INSERT INTO routing_ops (part_id, seq, op_name, machine_code, cycle_min, setup_min)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     ON CONFLICT (part_id, seq) DO NOTHING`,
+    [part1Id, 1, "Turning & Facing", "M-850", "3.200", "45.00"]
+  );
+  const q1Id = await ensureQuote(pool, rfq1Id, "draft", "2026-11-04");
+  await pool.query(
+    `INSERT INTO quote_part_tiers (quote_id, part_id, tier_no, volume, lot_size, margin_pct)
+     VALUES ($1, $2, 1, 90000, 7500, '0.1200'),
+            ($1, $2, 2, 180000, 15000, '0.1200'),
+            ($1, $2, 3, 360000, 30000, '0.1200')
+     ON CONFLICT (quote_id, part_id, tier_no) DO NOTHING`,
+    [q1Id, part1Id]
+  );
 
   // RFQ 2: RFQ-2611-019 (Lift Arm, Sent, Quote Pending Approval > Rs 25 Lakh)
   const rfq2Res = await pool.query(
@@ -163,42 +227,37 @@ export async function seedDatabase(pool: Pool) {
   );
   const rfq2Id = rfq2Res.rows[0].id;
 
-  const part2Res = await pool.query(
-    `INSERT INTO parts (rfq_id, name, material, gross_wt_kg, scrap_pct, annual_volume, tooling_cost, tooling_years, drawing_ref)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-     ON CONFLICT DO NOTHING
-     RETURNING id`,
-    [rfq2Id, "Hydraulic lift arm", "40Cr4", "4.600", "0.0500", 24000, "800000.00", "2.0", "DWG-LIFTARM-FORGING-01"]
+  const part2Id = await ensurePart(
+    pool,
+    rfq2Id,
+    "Hydraulic lift arm",
+    "40Cr4",
+    "4.600",
+    "0.0500",
+    24000,
+    "800000.00",
+    "2.0",
+    "DWG-LIFTARM-FORGING-01"
   );
-  const part2Id = part2Res.rows[0]?.id;
-  if (part2Id) {
-    await pool.query(
-      `INSERT INTO routing_ops (part_id, seq, op_name, machine_code, cycle_min, setup_min)
-       VALUES ($1, $2, $3, $4, $5, $6)
-       ON CONFLICT (part_id, seq) DO NOTHING`,
-      [part2Id, 1, "VMC Machining & Profiling", "VMC-1450", "11.500", "120.00"]
-    );
+  await pool.query(
+    `INSERT INTO routing_ops (part_id, seq, op_name, machine_code, cycle_min, setup_min)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     ON CONFLICT (part_id, seq) DO NOTHING`,
+    [part2Id, 1, "VMC Machining & Profiling", "VMC-1450", "11.500", "120.00"]
+  );
+  const q2Id = await ensureQuote(pool, rfq2Id, "pending_approval", "2026-11-04", {
+    submitted: true,
+  });
+  await pool.query(
+    `INSERT INTO quote_part_tiers (quote_id, part_id, tier_no, volume, lot_size, margin_pct)
+     VALUES ($1, $2, 1, 12000, 1000, '0.1200'),
+            ($1, $2, 2, 24000, 2000, '0.1000'),
+            ($1, $2, 3, 48000, 4000, '0.0800')
+     ON CONFLICT (quote_id, part_id, tier_no) DO NOTHING`,
+    [q2Id, part2Id]
+  );
 
-    const q2Res = await pool.query(
-      `INSERT INTO quotes (rfq_id, status, version, as_of_date, submitted_at)
-       VALUES ($1, $2, $3, $4, NOW())
-       RETURNING id`,
-      [rfq2Id, "pending_approval", 1, "2026-11-04"]
-    );
-    const q2Id = q2Res.rows[0]?.id;
-    if (q2Id) {
-      await pool.query(
-        `INSERT INTO quote_part_tiers (quote_id, part_id, tier_no, volume, lot_size, margin_pct)
-         VALUES ($1, $2, 1, 12000, 1000, '0.1200'),
-                ($1, $2, 2, 24000, 2000, '0.1000'),
-                ($1, $2, 3, 48000, 4000, '0.0800')
-         ON CONFLICT (quote_id, part_id, tier_no) DO NOTHING`,
-        [q2Id, part2Id]
-      );
-    }
-  }
-
-  // RFQ 3: RFQ-2611-023 (Gear Blank, Won, Approved Quote)
+  // RFQ 3: RFQ-2611-023 (Gear Blank, Won, Approved Quote + Sealed Snapshot)
   const rfq3Res = await pool.query(
     `INSERT INTO rfqs (rfq_no, customer_id, due_date, owner_id, status)
      VALUES ($1, $2, $3, $4, $5)
@@ -208,40 +267,137 @@ export async function seedDatabase(pool: Pool) {
   );
   const rfq3Id = rfq3Res.rows[0].id;
 
-  const part3Res = await pool.query(
-    `INSERT INTO parts (rfq_id, name, material, gross_wt_kg, scrap_pct, annual_volume, tooling_cost, tooling_years, drawing_ref)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-     ON CONFLICT DO NOTHING
-     RETURNING id`,
-    [rfq3Id, "Gear blank", "20MnCr5", "1.480", "0.0700", 60000, "0", "2.0", "DWG-GEAR-BLANK-5SPD"]
+  const part3Id = await ensurePart(
+    pool,
+    rfq3Id,
+    "Gear blank",
+    "20MnCr5",
+    "1.480",
+    "0.0700",
+    60000,
+    "0",
+    "2.0",
+    "DWG-GEAR-BLANK-5SPD"
   );
-  const part3Id = part3Res.rows[0]?.id;
-  if (part3Id) {
-    await pool.query(
-      `INSERT INTO routing_ops (part_id, seq, op_name, machine_code, cycle_min, setup_min)
-       VALUES ($1, $2, $3, $4, $5, $6)
-       ON CONFLICT (part_id, seq) DO NOTHING`,
-      [part3Id, 1, "CNC Hobbing & Turning", "CNC-950", "4.800", "60.00"]
-    );
+  await pool.query(
+    `INSERT INTO routing_ops (part_id, seq, op_name, machine_code, cycle_min, setup_min)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     ON CONFLICT (part_id, seq) DO NOTHING`,
+    [part3Id, 1, "CNC Hobbing & Turning", "CNC-950", "4.800", "60.00"]
+  );
+  const q3Id = await ensureQuote(pool, rfq3Id, "approved", "2026-11-04", {
+    approvedBy: userIds["sales_head"],
+  });
+  await pool.query(
+    `INSERT INTO quote_part_tiers (quote_id, part_id, tier_no, volume, lot_size, margin_pct)
+     VALUES ($1, $2, 1, 30000, 2500, '0.1200'),
+            ($1, $2, 2, 60000, 5000, '0.1200'),
+            ($1, $2, 3, 120000, 10000, '0.1200')
+     ON CONFLICT (quote_id, part_id, tier_no) DO NOTHING`,
+    [q3Id, part3Id]
+  );
 
-    const q3Res = await pool.query(
-      `INSERT INTO quotes (rfq_id, status, version, as_of_date, approved_by, approved_at)
-       VALUES ($1, $2, $3, $4, $5, NOW())
-       RETURNING id`,
-      [rfq3Id, "approved", 1, "2026-11-04", userIds["sales_head"]]
-    );
-    const q3Id = q3Res.rows[0]?.id;
-    if (q3Id) {
-      await pool.query(
-        `INSERT INTO quote_part_tiers (quote_id, part_id, tier_no, volume, lot_size, margin_pct)
-         VALUES ($1, $2, 1, 30000, 2500, '0.1200'),
-                ($1, $2, 2, 60000, 5000, '0.1200'),
-                ($1, $2, 3, 120000, 10000, '0.1200')
-         ON CONFLICT (quote_id, part_id, tier_no) DO NOTHING`,
-        [q3Id, part3Id]
-      );
-    }
-  }
+  // Ensure seeded approved quote has an immutable snapshot so PDF export works immediately
+  const q3Book = buildRateBook(
+    {
+      materials: materials.map((m) => ({
+        grade: m.grade,
+        ratePerKg: m.rate,
+        scrapRatePerKg: m.scrap,
+        effectiveFrom: m.date,
+      })),
+      machines: machines.map((mc) => ({
+        machineCode: mc.code,
+        hourRate: mc.rate,
+        effectiveFrom: mc.date,
+      })),
+      params: params.map((p) => ({
+        key: p.key,
+        value: p.value,
+        effectiveFrom: p.date,
+      })),
+    },
+    "2026-11-04"
+  );
+  const q3Tiers = [
+    { tierNo: 1, volume: 30000, lotSize: "2500.00", marginPct: "0.1200" },
+    { tierNo: 2, volume: 60000, lotSize: "5000.00", marginPct: "0.1200" },
+    { tierNo: 3, volume: 120000, lotSize: "10000.00", marginPct: "0.1200" },
+  ];
+  const q3Priced = pricePart(
+    {
+      partId: part3Id,
+      material: "20MnCr5",
+      grossWtKg: "1.480",
+      scrapPct: "0.0700",
+      toolingCost: "0",
+      toolingYears: "2.0",
+    },
+    [{ machineCode: "CNC-950", cycleMin: "4.800", setupMin: "60.00" }],
+    q3Tiers,
+    q3Book
+  );
+  const q3SnapshotPayload = {
+    rfq: {
+      id: q3Id,
+      rfqId: rfq3Id,
+      rfqNo: "RFQ-2611-023",
+      customerName: "Company D (drivetrains)",
+      dueDate: "2026-11-28",
+    },
+    asOfDate: "2026-11-04",
+    parts: [
+      {
+        partId: part3Id,
+        name: "Gear blank",
+        material: "20MnCr5",
+        grossWtKg: "1.480",
+        scrapPct: "0.0700",
+        annualVolume: 60000,
+        toolingCost: "0",
+        toolingYears: "2.0",
+        ops: [
+          {
+            seq: 1,
+            opName: "CNC Hobbing & Turning",
+            machineCode: "CNC-950",
+            cycleMin: "4.800",
+            setupMin: "60.00",
+          },
+        ],
+        tiers: q3Tiers.map((t, idx) => {
+          const b = q3Priced.tiers[idx];
+          return {
+            tierNo: t.tierNo,
+            volume: t.volume,
+            lotSize: t.lotSize,
+            marginPct: t.marginPct,
+            breakdown: {
+              material: b.material.toFixed(2),
+              scrapCredit: b.scrapCredit.toFixed(2),
+              conversion: b.conversion.toFixed(2),
+              overhead: b.overhead.toFixed(2),
+              tooling: b.tooling.toFixed(2),
+              packing: b.packing.toFixed(2),
+              freight: b.freight.toFixed(2),
+              cost: b.cost.toFixed(2),
+              price: b.price.toFixed(2),
+              gst: b.gst.toFixed(2),
+              priceInclGst: b.priceInclGst.toFixed(2),
+            },
+          };
+        }),
+      },
+    ],
+    rateRefs: q3Priced.rateRefs,
+    snapshotSealedAt: "2026-11-04T09:00:00.000Z",
+  };
+  await pool.query(
+    `INSERT INTO quote_snapshots (quote_id, snapshot_no, as_of_date, payload)
+     VALUES ($1, 1, $2, $3)
+     ON CONFLICT (quote_id, snapshot_no) DO NOTHING`,
+    [q3Id, "2026-11-04", JSON.stringify(q3SnapshotPayload)]
+  );
 
   // RFQ 4: RFQ-2611-008 (Lost, with required lost_reason)
   await pool.query(

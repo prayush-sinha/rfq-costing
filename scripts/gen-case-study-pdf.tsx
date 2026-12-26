@@ -603,7 +603,7 @@ export const CaseStudyDeck = () => (
                 • Historical quote benchmarking (1,358 validated records) uses deterministic SQL and similarity scoring — zero hallucinated prices.
               </Text>
               <Text style={{ fontSize: 10, color: PALETTE.slate, lineHeight: 1.45 }}>
-                • Verified by 143+ automated Vitest unit, integration, and live PostgreSQL trigger tests in GitHub Actions CI.
+                • Verified by 153 automated Vitest unit, integration, and live PostgreSQL trigger tests in GitHub Actions CI.
               </Text>
             </View>
           </View>
@@ -619,7 +619,7 @@ export const CaseStudyDeck = () => (
             </Text>
           </View>
           <Text style={{ fontSize: 9, fontFamily: "Helvetica-Bold", color: "#34D399" }}>
-            CI VERIFIED
+            OPS READY
           </Text>
         </View>
       </View>
@@ -653,7 +653,7 @@ export const CaseStudyDeck = () => (
             ["Estimator Effort / Part", "2.5 hours / part", "< 45 minutes / part", "-70%  (3x throughput)", true],
             ["High-Value Bid Governance", "Ad-hoc / unchecked", "100% > INR 25L gated", "Zero unapproved exposure", false],
             ["Rate Master Auditability", "Static emailed files", "Append-only DB triggers", "100% price traceability", true],
-            ["Control Verification", "Manual spot checks", "143+ automated CI tests", "Audit-ready from Day 1", false],
+            ["Control Verification", "Manual spot checks", "153 automated CI tests", "Audit-ready from Day 1", false],
           ].map(([kpi, before, after, impact, alt]) => (
             <View
               key={String(kpi)}
