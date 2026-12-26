@@ -41,6 +41,10 @@ export interface PastQuoteRow {
   outcome: "won" | "lost" | "open";
 }
 
+export function escapeLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, "\\$&");
+}
+
 export function parseRow(
   raw: Record<string, string>
 ): { ok: true; row: PastQuoteRow } | { ok: false; reason: string } {

@@ -47,11 +47,17 @@ export function redactMeta<T extends Record<string, unknown>>(obj: T): Record<st
   return redactValue(obj, new WeakSet<object>()) as Record<string, unknown>;
 }
 
+const SAFE_REQUEST_ID = /^[a-zA-Z0-9._:-]{1,128}$/;
+
 export function createRequestId(): string {
   if (typeof globalThis.crypto?.randomUUID === "function") {
     return globalThis.crypto.randomUUID();
   }
   return `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export function sanitizeRequestId(raw?: string | null): string {
+  return raw && SAFE_REQUEST_ID.test(raw) ? raw : createRequestId();
 }
 
 function emit(level: LogLevel, msg: string, meta?: LogContext): void {

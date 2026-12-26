@@ -12,17 +12,33 @@ import { z } from "zod";
 
 const saveOpSchema = z.object({
   seq: z.number().int().positive(),
-  opName: z.string().trim().min(1, "Operation name is required"),
-  machineCode: z.string().trim().min(1, "Machine code is required"),
-  cycleMin: z.string().regex(/^\d+(\.\d+)?$/, "Cycle time must be a non-negative number"),
-  setupMin: z.string().regex(/^\d+(\.\d+)?$/, "Setup time must be a non-negative number").default("0"),
+  opName: z.string().trim().min(1, "Operation name is required").max(120),
+  machineCode: z.string().trim().min(1, "Machine code is required").max(40),
+  cycleMin: z
+    .string()
+    .regex(/^\d+(\.\d+)?$/, "Cycle time must be a positive number")
+    .refine((v) => Number.isFinite(Number(v)) && Number(v) > 0, "Cycle time must be positive"),
+  setupMin: z
+    .string()
+    .regex(/^\d+(\.\d+)?$/, "Setup time must be a non-negative number")
+    .refine((v) => Number.isFinite(Number(v)) && Number(v) >= 0, "Setup time must be non-negative")
+    .default("0"),
 });
 
 const saveTierSchema = z.object({
   tierNo: z.number().int().min(1).max(3),
   volume: z.number().int().positive("Volume must be a positive integer"),
-  lotSize: z.string().regex(/^\d+(\.\d+)?$/, "Lot size must be a non-negative number"),
-  marginPct: z.string().regex(/^\d+(\.\d+)?$/, "Margin must be a valid number"),
+  lotSize: z
+    .string()
+    .regex(/^\d+(\.\d+)?$/, "Lot size must be a positive number")
+    .refine((v) => Number.isFinite(Number(v)) && Number(v) > 0, "Lot size must be positive"),
+  marginPct: z
+    .string()
+    .regex(/^\d+(\.\d+)?$/, "Margin must be a valid number")
+    .refine(
+      (v) => Number.isFinite(Number(v)) && Number(v) >= 0 && Number(v) < 1,
+      "Margin must be at least 0 and strictly below 1"
+    ),
 });
 
 const savePartCostingSchema = z.object({
@@ -196,9 +212,10 @@ export async function saveCosting(rawInput: SaveCostingInput): Promise<{ version
 }
 
 export async function repriceWithLatestRates(
-  quoteId: number
+  rawQuoteId: number
 ): Promise<{ success: true; newAsOfDate: string }> {
   const user = await requireRole("estimator");
+  const quoteId = z.number().int().positive("Invalid quote ID").parse(rawQuoteId);
   const today = todayIST();
 
   await db.transaction(async (tx) => {

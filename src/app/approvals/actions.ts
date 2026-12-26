@@ -1,5 +1,6 @@
 "use server";
 
+import { z } from "zod";
 import { requireUser, requireRole } from "@/lib/auth/guards";
 import { db } from "@/db/client";
 import {
@@ -47,9 +48,12 @@ export interface QuoteReviewItem {
  * calculates annual commercial value, and either routes to pending_approval (> ₹25L) or auto-approves
  * with an atomic snapshot (<= ₹25L).
  */
-export async function submitQuoteForApproval(quoteId: number) {
+const quoteIdSchema = z.number().int().positive("Invalid quote ID");
+
+export async function submitQuoteForApproval(rawQuoteId: number) {
   // Only estimators submit quotes per spec (Task 11 & Section 7)
   const user = await requireRole("estimator");
+  const quoteId = quoteIdSchema.parse(rawQuoteId);
 
   return await db.transaction(async (tx) => {
     // 1. Fetch quote with row lock
@@ -225,8 +229,9 @@ export async function submitQuoteForApproval(quoteId: number) {
  * Transactional: atomically seals immutable snapshot with rateRefs, increments quote version,
  * transitions status to approved, and logs audit trail.
  */
-export async function approveQuote(quoteId: number) {
+export async function approveQuote(rawQuoteId: number) {
   const user = await requireRole("sales_head");
+  const quoteId = quoteIdSchema.parse(rawQuoteId);
 
   return await db.transaction(async (tx) => {
     // 1. Lock quote row
@@ -314,11 +319,15 @@ export async function approveQuote(quoteId: number) {
  * Per spec Section 7 & Task 11: returns the quote to draft status with rejection_reason recorded,
  * enabling the estimator to modify costing numbers and resubmit.
  */
-export async function rejectQuote(quoteId: number, reason: string) {
+export async function rejectQuote(rawQuoteId: number, reason: string) {
   const user = await requireRole("sales_head");
+  const quoteId = quoteIdSchema.parse(rawQuoteId);
 
-  if (!reason || !reason.trim()) {
+  if (typeof reason !== "string" || !reason.trim()) {
     throw new Error("Rejection reason is mandatory when rejecting a commercial offer.");
+  }
+  if (reason.trim().length > 1000) {
+    throw new Error("Rejection reason cannot exceed 1,000 characters.");
   }
 
   return await db.transaction(async (tx) => {
@@ -377,8 +386,9 @@ export async function rejectQuote(quoteId: number, reason: string) {
 /**
  * Mark quote and RFQ sent (Sales Head only, approved quotes only per Task 11).
  */
-export async function markQuoteSent(quoteId: number) {
+export async function markQuoteSent(rawQuoteId: number) {
   const user = await requireRole("sales_head");
+  const quoteId = quoteIdSchema.parse(rawQuoteId);
 
   return await db.transaction(async (tx) => {
     const quoteRes = await tx.execute(

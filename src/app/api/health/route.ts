@@ -1,12 +1,12 @@
 import { sql } from "drizzle-orm";
 import { db } from "@/db/client";
-import { logger, createRequestId } from "@/lib/logger";
+import { logger, sanitizeRequestId } from "@/lib/logger";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(req?: Request) {
-  const requestId = req?.headers.get("x-request-id") || createRequestId();
+  const requestId = sanitizeRequestId(req?.headers.get("x-request-id"));
   const start = performance.now();
   const aiMode = process.env.ANTHROPIC_API_KEY ? "claude" : "regex_fallback";
   const headers = {

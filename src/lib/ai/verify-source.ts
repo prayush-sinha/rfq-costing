@@ -24,6 +24,7 @@ export function numbersIn(quote: string): number[] {
 }
 
 export function checkNumeric(value: number, quote: string): Verdict {
+  if (!Number.isFinite(value)) return { ok: false, reason: "value is not finite" };
   const hit = numbersIn(quote).some((n) => Math.abs(n - value) <= 1e-9 * Math.max(1, Math.abs(value)));
   return hit ? { ok: true } : { ok: false, reason: "value not found in its source quote" };
 }
@@ -31,6 +32,8 @@ export function checkNumeric(value: number, quote: string): Verdict {
 const compact = (s: string) => s.toUpperCase().replace(/[\s-]/g, "");
 
 export function checkMaterial(grade: string, quote: string, known: string[]) {
-  if (!compact(quote).includes(compact(grade))) return { ok: false as const, reason: "grade not found in its source quote" };
-  return { ok: true as const, inMaster: known.map(compact).includes(compact(grade)) };
+  const target = compact(grade);
+  if (!target) return { ok: false as const, reason: "grade is empty" };
+  if (!compact(quote).includes(target)) return { ok: false as const, reason: "grade not found in its source quote" };
+  return { ok: true as const, inMaster: known.map(compact).includes(target) };
 }

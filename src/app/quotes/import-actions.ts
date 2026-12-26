@@ -3,7 +3,7 @@
 import { requireUser, requireRole } from "@/lib/auth/guards";
 import { db } from "@/db/client";
 import { pastQuotes, auditLog } from "@/db/schema";
-import { parseRow, PastQuoteRow } from "@/lib/import/parse-rows";
+import { parseRow, PastQuoteRow, escapeLikePattern } from "@/lib/import/parse-rows";
 import { sql, ilike, and, gte, lte, eq, desc } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 
@@ -109,21 +109,25 @@ export async function importPastQuoteRows(rawRows: Record<string, string>[]): Pr
 export async function queryPastQuotes(filters: PastQuotesFilter = {}) {
   await requireUser();
 
-  const page = Math.max(1, filters.page || 1);
-  const pageSize = Math.min(100, Math.max(10, filters.pageSize || 25));
+  const rawPage = Number(filters.page);
+  const rawPageSize = Number(filters.pageSize);
+  const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
+  const pageSize = Number.isFinite(rawPageSize) && rawPageSize > 0
+    ? Math.min(100, Math.max(10, Math.floor(rawPageSize)))
+    : 25;
   const offset = (page - 1) * pageSize;
 
   const conditions = [];
 
   if (filters.query?.trim()) {
-    const term = `%${filters.query.trim()}%`;
+    const term = `%${escapeLikePattern(filters.query.trim())}%`;
     conditions.push(
       sql`(${ilike(pastQuotes.partName, term)} or ${ilike(pastQuotes.quoteNo, term)} or ${ilike(pastQuotes.customer, term)})`
     );
   }
 
   if (filters.customer?.trim()) {
-    conditions.push(ilike(pastQuotes.customer, `%${filters.customer.trim()}%`));
+    conditions.push(ilike(pastQuotes.customer, `%${escapeLikePattern(filters.customer.trim())}%`));
   }
 
   if (filters.material && filters.material !== "all") {

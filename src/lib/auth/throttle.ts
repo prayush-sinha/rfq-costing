@@ -4,6 +4,29 @@ import { loginAttempts } from "@/db/schema";
 
 export const cleanEmail = (email: string): string => email.trim().toLowerCase();
 
+const SAFE_IP_PATTERN = /^[a-fA-F0-9.:]{1,64}$/;
+
+export function getClientIp(request?: Request): string {
+  if (!request) return "127.0.0.1";
+  const realIp =
+    request.headers.get("x-real-ip") ||
+    request.headers.get("cf-connecting-ip");
+  if (realIp && realIp.trim()) {
+    const candidate = realIp.trim();
+    return SAFE_IP_PATTERN.test(candidate) ? candidate : "127.0.0.1";
+  }
+  const forwardedFor = request.headers.get("x-forwarded-for");
+  if (forwardedFor) {
+    // Take the rightmost hop (closest trusted proxy) to prevent client-injected spoofing
+    const hops = forwardedFor.split(",").map((s) => s.trim()).filter(Boolean);
+    if (hops.length > 0) {
+      const candidate = hops[hops.length - 1];
+      return SAFE_IP_PATTERN.test(candidate) ? candidate : "127.0.0.1";
+    }
+  }
+  return "127.0.0.1";
+}
+
 /**
  * Checks whether the given email and IP pair is locked out due to
  * 5 or more failed login attempts within the last 15 minutes.

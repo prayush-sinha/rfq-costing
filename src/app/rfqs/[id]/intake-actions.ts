@@ -1,5 +1,6 @@
 "use server";
 
+import { z } from "zod";
 import { requireUser, requireRole } from "@/lib/auth/guards";
 import { db } from "@/db/client";
 import {
@@ -48,11 +49,16 @@ export interface IntakeResult {
 
 const DAILY_AI_CAP = 20;
 
+const positiveIdSchema = z.number().int().positive("Invalid ID");
+const decisionSchema = z.enum(["accepted", "rejected"]);
+
 export async function runAiIntake(
-  rfqId: number,
-  emailText: string
+  rawRfqId: number,
+  rawEmailText: string
 ): Promise<IntakeResult> {
   const user = await requireUser();
+  const rfqId = positiveIdSchema.parse(rawRfqId);
+  const emailText = typeof rawEmailText === "string" ? rawEmailText : "";
   const today = todayIST();
 
   // 1. Check daily AI usage cap
@@ -212,10 +218,12 @@ export async function runAiIntake(
 }
 
 export async function decideSuggestion(
-  suggestionId: number,
-  decision: "accepted" | "rejected"
+  rawSuggestionId: number,
+  rawDecision: "accepted" | "rejected"
 ) {
   const user = await requireRole("estimator", "sales_head");
+  const suggestionId = positiveIdSchema.parse(rawSuggestionId);
+  const decision = decisionSchema.parse(rawDecision);
 
   // 1. Fetch suggestion
   const rows = await db
@@ -307,8 +315,9 @@ export async function decideSuggestion(
   return { success: true };
 }
 
-export async function getAiSuggestions(rfqId: number) {
+export async function getAiSuggestions(rawRfqId: number) {
   await requireUser();
+  const rfqId = positiveIdSchema.parse(rawRfqId);
 
   const rows = await db
     .select({

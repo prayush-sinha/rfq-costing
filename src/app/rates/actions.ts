@@ -7,30 +7,45 @@ import { rateMaterials, rateMachines, rateParams, auditLog } from "@/db/schema";
 import { requireRole } from "@/lib/auth/guards";
 import { todayIST, isIsoDate } from "@/lib/dates";
 
+const isFiniteDecimal = (v: string) => /^\d+(\.\d+)?$/.test(v.trim()) && Number.isFinite(Number(v));
+
 const materialSchema = z.object({
-  grade: z.string().trim().min(1, "Grade is required"),
-  ratePerKg: z.string().refine((v) => Number(v) > 0, "Rate per kg must be positive"),
-  scrapRatePerKg: z.string().refine((v) => Number(v) >= 0, "Scrap rate must be non-negative"),
+  grade: z.string().trim().min(1, "Grade is required").max(40, "Grade is too long"),
+  ratePerKg: z
+    .string()
+    .refine((v) => isFiniteDecimal(v) && Number(v) > 0, "Rate per kg must be positive"),
+  scrapRatePerKg: z
+    .string()
+    .refine((v) => isFiniteDecimal(v) && Number(v) >= 0, "Scrap rate must be non-negative"),
   effectiveFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Invalid date format YYYY-MM-DD"),
 });
 
 const machineSchema = z.object({
-  machineCode: z.string().trim().min(1, "Machine code is required"),
-  hourRate: z.string().refine((v) => Number(v) > 0, "Hour rate must be positive"),
+  machineCode: z.string().trim().min(1, "Machine code is required").max(40, "Machine code is too long"),
+  hourRate: z
+    .string()
+    .refine((v) => isFiniteDecimal(v) && Number(v) > 0, "Hour rate must be positive"),
   effectiveFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Invalid date format YYYY-MM-DD"),
 });
 
-const paramSchema = z.object({
-  key: z.enum([
-    "overhead_pct",
-    "packing_per_unit",
-    "freight_per_kg",
-    "gst_pct",
-    "default_margin_pct",
-  ]),
-  value: z.string().refine((v) => Number(v) >= 0, "Value must be non-negative"),
-  effectiveFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Invalid date format YYYY-MM-DD"),
-});
+const paramSchema = z
+  .object({
+    key: z.enum([
+      "overhead_pct",
+      "packing_per_unit",
+      "freight_per_kg",
+      "gst_pct",
+      "default_margin_pct",
+    ]),
+    value: z
+      .string()
+      .refine((v) => isFiniteDecimal(v) && Number(v) >= 0, "Value must be non-negative"),
+    effectiveFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Invalid date format YYYY-MM-DD"),
+  })
+  .refine((d) => d.key !== "default_margin_pct" || Number(d.value) < 1, {
+    message: "Default margin must be strictly below 1 (100%)",
+    path: ["value"],
+  });
 
 export type AddRateResult =
   | { success: true; id: number }

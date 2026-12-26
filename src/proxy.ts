@@ -1,9 +1,13 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
+const SAFE_REQUEST_ID = /^[a-zA-Z0-9._:-]{1,128}$/;
+
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
-  const requestId = request.headers.get("x-request-id") || globalThis.crypto.randomUUID();
+  const rawReqId = request.headers.get("x-request-id");
+  const requestId =
+    rawReqId && SAFE_REQUEST_ID.test(rawReqId) ? rawReqId : globalThis.crypto.randomUUID();
 
   const forwardedHeaders = new Headers(request.headers);
   forwardedHeaders.set("x-request-id", requestId);

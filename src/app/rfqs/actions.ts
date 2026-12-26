@@ -5,33 +5,49 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/db/client";
 import { rfqs, parts, auditLog, quotes } from "@/db/schema";
 import { requireUser, requireRole } from "@/lib/auth/guards";
-import { todayIST } from "@/lib/dates";
+import { todayIST, isIsoDate } from "@/lib/dates";
 import { eq } from "drizzle-orm";
 
+const isFiniteDecimal = (v: string) => /^\d+(\.\d+)?$/.test(v.trim()) && Number.isFinite(Number(v));
+
 const createRfqSchema = z.object({
-  rfqNo: z.string().trim().min(1, "RFQ number is required"),
+  rfqNo: z.string().trim().min(1, "RFQ number is required").max(64, "RFQ number is too long"),
   customerId: z.number().int().positive("Valid customer is required"),
-  dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Invalid date format YYYY-MM-DD"),
+  dueDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Invalid date format YYYY-MM-DD")
+    .refine(isIsoDate, "Invalid calendar date"),
 });
 
 const addPartSchema = z.object({
   rfqId: z.number().int().positive(),
-  name: z.string().trim().min(1, "Part name is required"),
-  material: z.string().trim().min(1, "Material grade is required"),
-  grossWtKg: z.string().refine((v) => Number(v) > 0, "Gross weight must be positive"),
+  name: z.string().trim().min(1, "Part name is required").max(120, "Part name is too long"),
+  material: z.string().trim().min(1, "Material grade is required").max(40, "Material grade is too long"),
+  grossWtKg: z
+    .string()
+    .refine((v) => isFiniteDecimal(v) && Number(v) > 0, "Gross weight must be positive"),
   scrapPct: z
     .string()
-    .refine((v) => Number(v) >= 0 && Number(v) <= 0.5, "Scrap % must be between 0 and 50%"),
+    .refine(
+      (v) => isFiniteDecimal(v) && Number(v) >= 0 && Number(v) <= 0.5,
+      "Scrap % must be between 0 and 50%"
+    ),
   annualVolume: z.number().int().positive("Annual volume must be positive"),
   toolingCost: z
     .string()
-    .refine((v) => Number(v) >= 0, "Tooling cost must be non-negative")
+    .refine((v) => isFiniteDecimal(v) && Number(v) >= 0, "Tooling cost must be non-negative")
     .default("0"),
   toolingYears: z
     .string()
-    .refine((v) => Number(v) > 0, "Tooling years must be positive")
+    .refine((v) => isFiniteDecimal(v) && Number(v) > 0, "Tooling years must be positive")
     .default("2"),
-  drawingRef: z.string().trim().optional(),
+  drawingRef: z.string().trim().max(120).optional(),
+});
+
+const markWonLostSchema = z.object({
+  rfqId: z.number().int().positive("Invalid RFQ ID"),
+  outcome: z.enum(["won", "lost"]),
+  reason: z.string().max(1000, "Reason cannot exceed 1,000 characters").optional(),
 });
 
 export async function createRfq(rawInput: unknown) {
@@ -128,9 +144,16 @@ export async function markWonLost(
   reason?: string
 ) {
   const user = await requireRole("sales_head");
+  const parsed = markWonLostSchema.safeParse({ rfqId, outcome, reason });
+  if (!parsed.success) {
+    return {
+      error: "validation",
+      message: parsed.error.issues[0]?.message || "Invalid input",
+    };
+  }
 
-  if (outcome === "lost") {
-    if (!reason || reason.trim().length === 0) {
+  if (parsed.data.outcome === "lost") {
+    if (!parsed.data.reason || parsed.data.reason.trim().length === 0) {
       return {
         error: "validation",
         message: "A lost reason is mandatory when marking an RFQ as lost.",

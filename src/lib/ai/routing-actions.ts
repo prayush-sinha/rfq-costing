@@ -1,5 +1,6 @@
 "use server";
 
+import { z } from "zod";
 import { requireUser, requireRole } from "@/lib/auth/guards";
 import { db } from "@/db/client";
 import { parts, routingOps, rfqs, pastQuotes, auditLog } from "@/db/schema";
@@ -15,8 +16,12 @@ export interface RoutingSuggestionResult {
   };
 }
 
-export async function getRoutingSuggestions(partId: number): Promise<RoutingSuggestionResult> {
+const positiveIdSchema = z.number().int().positive("Invalid part ID");
+const sourceQuoteSchema = z.string().trim().min(1, "Source quote number is required").max(128);
+
+export async function getRoutingSuggestions(rawPartId: number): Promise<RoutingSuggestionResult> {
   await requireUser();
+  const partId = positiveIdSchema.parse(rawPartId);
 
   // 1. Fetch target part
   const partRows = await db
@@ -121,8 +126,10 @@ export async function getRoutingSuggestions(partId: number): Promise<RoutingSugg
   };
 }
 
-export async function logRoutingSuggestionApplied(partId: number, sourceQuoteNo: string) {
+export async function logRoutingSuggestionApplied(rawPartId: number, rawSourceQuoteNo: string) {
   const user = await requireRole("estimator", "sales_head");
+  const partId = positiveIdSchema.parse(rawPartId);
+  const sourceQuoteNo = sourceQuoteSchema.parse(rawSourceQuoteNo);
 
   await db.insert(auditLog).values({
     actorId: user.id,

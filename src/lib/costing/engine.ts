@@ -50,13 +50,24 @@ export interface Breakdown {
 const round2 = (x: Decimal) => x.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
 
 export function costTier(part: PartInput, rates: Rates, tier: TierInput): Breakdown {
-  if (!tier.volume.gt(0)) throw new EngineInputError("volume must be positive");
-  if (!tier.lotSize.gt(0)) throw new EngineInputError("lot size must be positive");
-  if (tier.marginPct.lt(0) || tier.marginPct.gte(1)) {
+  if (!tier.volume.isFinite() || !tier.volume.gt(0)) throw new EngineInputError("volume must be positive");
+  if (!tier.lotSize.isFinite() || !tier.lotSize.gt(0)) throw new EngineInputError("lot size must be positive");
+  if (!tier.marginPct.isFinite() || tier.marginPct.lt(0) || tier.marginPct.gte(1)) {
     throw new EngineInputError("margin must be at least 0 and below 1");
   }
-  if (!part.toolingYears.gt(0)) throw new EngineInputError("tooling years must be positive");
-  if (!part.grossWtKg.gt(0)) throw new EngineInputError("gross weight must be positive");
+  if (!part.toolingYears.isFinite() || !part.toolingYears.gt(0)) throw new EngineInputError("tooling years must be positive");
+  if (!part.grossWtKg.isFinite() || !part.grossWtKg.gt(0)) throw new EngineInputError("gross weight must be positive");
+  if (!part.scrapPct.isFinite() || part.scrapPct.lt(0) || part.scrapPct.gt("0.5")) {
+    throw new EngineInputError("scrap percentage must be between 0 and 0.5");
+  }
+  if (!part.toolingCost.isFinite() || part.toolingCost.lt(0)) {
+    throw new EngineInputError("tooling cost must be non-negative");
+  }
+  for (const o of part.ops) {
+    if (!o.cycleMin.isFinite() || !o.cycleMin.gt(0)) throw new EngineInputError("cycle time must be positive");
+    if (!o.setupMin.isFinite() || o.setupMin.lt(0)) throw new EngineInputError("setup time must be non-negative");
+    if (!o.hourRate.isFinite() || !o.hourRate.gt(0)) throw new EngineInputError("machine hour rate must be positive");
+  }
 
   const material = part.grossWtKg.times(rates.materialPerKg);
   const scrapCredit = part.grossWtKg.times(part.scrapPct).times(rates.scrapPerKg);

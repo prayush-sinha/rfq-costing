@@ -4,7 +4,7 @@ import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { authConfig } from "./config";
 import { db } from "@/db/client";
-import { isLockedOut, recordFailure, cleanEmail } from "./throttle";
+import { isLockedOut, recordFailure, cleanEmail, getClientIp } from "./throttle";
 
 // Custom error for rate-limiting lockout with code accessible in client
 export class LockedAccountError extends CredentialsSignin {
@@ -13,25 +13,6 @@ export class LockedAccountError extends CredentialsSignin {
 
 // Pre-computed valid 60-character bcrypt hash for constant-time comparison when email is not found
 const DUMMY_HASH = bcrypt.hashSync("timing-defense-constant-salt", 10);
-
-function getClientIp(request?: Request): string {
-  if (!request) return "127.0.0.1";
-  const realIp =
-    request.headers.get("x-real-ip") ||
-    request.headers.get("cf-connecting-ip");
-  if (realIp && realIp.trim()) {
-    return realIp.trim();
-  }
-  const forwardedFor = request.headers.get("x-forwarded-for");
-  if (forwardedFor) {
-    // Take the rightmost hop (closest trusted proxy) to prevent client-injected spoofing
-    const hops = forwardedFor.split(",").map((s) => s.trim()).filter(Boolean);
-    if (hops.length > 0) {
-      return hops[hops.length - 1];
-    }
-  }
-  return "127.0.0.1";
-}
 
 const credentialsSchema = z.object({
   email: z.string().trim().email("Invalid email format"),

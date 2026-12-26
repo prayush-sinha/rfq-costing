@@ -25,6 +25,9 @@ export function suggestRouting(
   past: PastPart[],
   limit = 3
 ): Suggestion[] {
+  if (!Number.isFinite(target.grossWtKg) || target.grossWtKg <= 0 || !Number.isFinite(limit) || limit <= 0) {
+    return [];
+  }
   const want = tokens(target.name);
   return past
     .filter((p) => p.material.toLowerCase() === target.material.toLowerCase())

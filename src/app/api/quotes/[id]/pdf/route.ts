@@ -6,7 +6,7 @@ import { eq, desc } from "drizzle-orm";
 import { pdf } from "@react-pdf/renderer";
 import React from "react";
 import { QuotePdfDocument, QuotePdfPayload } from "@/lib/pdf/QuotePdfDocument";
-import { logger, createRequestId } from "@/lib/logger";
+import { logger, sanitizeRequestId } from "@/lib/logger";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,7 +17,7 @@ interface RouteProps {
 
 export async function GET(req: NextRequest, { params }: RouteProps) {
   const start = performance.now();
-  const requestId = req.headers.get("x-request-id") || createRequestId();
+  const requestId = sanitizeRequestId(req.headers.get("x-request-id"));
   const route = "/api/quotes/[id]/pdf";
 
   try {
