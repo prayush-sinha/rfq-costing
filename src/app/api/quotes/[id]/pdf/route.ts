@@ -6,6 +6,7 @@ import { eq, desc } from "drizzle-orm";
 import { pdf } from "@react-pdf/renderer";
 import React from "react";
 import { QuotePdfDocument, QuotePdfPayload } from "@/lib/pdf/QuotePdfDocument";
+import { logger, createRequestId } from "@/lib/logger";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,13 +16,21 @@ interface RouteProps {
 }
 
 export async function GET(req: NextRequest, { params }: RouteProps) {
+  const start = performance.now();
+  const requestId = req.headers.get("x-request-id") || createRequestId();
+  const route = "/api/quotes/[id]/pdf";
+
   try {
     // Only sales head can generate and export formal customer PDF quotations (Task 12 & Rule 4)
     const user = await requireRole("sales_head");
     const { id } = await params;
     const quoteId = parseInt(id, 10);
     if (Number.isNaN(quoteId)) {
-      return NextResponse.json({ error: "Invalid quote ID" }, { status: 400 });
+      logger.warn("invalid quote id for pdf export", { route, requestId, status: 400 });
+      return NextResponse.json(
+        { error: "Invalid quote ID" },
+        { status: 400, headers: { "x-request-id": requestId } }
+      );
     }
 
     // 1. Fetch quote & RFQ metadata
@@ -42,7 +51,11 @@ export async function GET(req: NextRequest, { params }: RouteProps) {
       .limit(1);
 
     if (!qRows || qRows.length === 0) {
-      return NextResponse.json({ error: "Quote not found" }, { status: 404 });
+      logger.warn("quote not found for pdf export", { route, requestId, quoteId, status: 404 });
+      return NextResponse.json(
+        { error: "Quote not found" },
+        { status: 404, headers: { "x-request-id": requestId } }
+      );
     }
 
     const qMeta = qRows[0];
@@ -56,12 +69,18 @@ export async function GET(req: NextRequest, { params }: RouteProps) {
       .limit(1);
 
     if (snapRows.length === 0) {
+      logger.warn("pdf export blocked: missing frozen snapshot", {
+        route,
+        requestId,
+        quoteId,
+        status: 400,
+      });
       return NextResponse.json(
         {
           error:
             "Cannot generate PDF: quote has no frozen snapshot. Only approved quotations with immutable snapshots can be exported (Rule 4).",
         },
-        { status: 400 }
+        { status: 400, headers: { "x-request-id": requestId } }
       );
     }
 
@@ -98,6 +117,15 @@ export async function GET(req: NextRequest, { params }: RouteProps) {
       },
     });
 
+    logger.info("quotation pdf generated", {
+      route,
+      requestId,
+      quoteId,
+      snapshotNo: pdfData.snapshotNo,
+      bytes: buffer.length,
+      durationMs: Number((performance.now() - start).toFixed(2)),
+    });
+
     // 5. Return PDF response with strict no-store caching
     return new NextResponse(buffer, {
       status: 200,
@@ -105,22 +133,35 @@ export async function GET(req: NextRequest, { params }: RouteProps) {
         "Content-Type": "application/pdf",
         "Content-Disposition": `inline; filename="Quotation_${pdfData.rfqNo}.pdf"`,
         "Cache-Control": "no-store, max-age=0",
+        "x-request-id": requestId,
       },
     });
   } catch (err: any) {
+    const durationMs = Number((performance.now() - start).toFixed(2));
     if (err instanceof ForbiddenError) {
+      logger.warn("pdf export forbidden", { route, requestId, status: 403, durationMs });
       return NextResponse.json(
         { error: "Forbidden: sales head role required to download PDF quotation" },
-        { status: 403 }
+        { status: 403, headers: { "x-request-id": requestId } }
       );
     }
     if (err instanceof UnauthenticatedError) {
-      return NextResponse.json({ error: "Unauthenticated: sign in required" }, { status: 401 });
+      logger.warn("pdf export unauthenticated", { route, requestId, status: 401, durationMs });
+      return NextResponse.json(
+        { error: "Unauthenticated: sign in required" },
+        { status: 401, headers: { "x-request-id": requestId } }
+      );
     }
-    console.error("PDF generation failed:", err);
+    logger.error("pdf generation failed", {
+      route,
+      requestId,
+      status: 500,
+      durationMs,
+      err: err?.message || "Unknown PDF error",
+    });
     return NextResponse.json(
       { error: err?.message || "Failed to generate quotation PDF" },
-      { status: 500 }
+      { status: 500, headers: { "x-request-id": requestId } }
     );
   }
 }

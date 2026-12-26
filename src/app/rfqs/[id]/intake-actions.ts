@@ -24,12 +24,26 @@ export interface DiscardedField {
   reason: string;
 }
 
+export interface CreatedSuggestionItem {
+  id: number;
+  rfqId: number;
+  partRef: string;
+  field: string;
+  value: string;
+  sourceText: string;
+  confidence: string;
+  status: "pending" | "accepted" | "rejected";
+  decidedAt?: Date | null;
+  decidedBy?: string | null;
+}
+
 export interface IntakeResult {
   success: boolean;
   path: "ai" | "fallback";
   verifiedCount: number;
   discarded: DiscardedField[];
   message?: string;
+  suggestions?: CreatedSuggestionItem[];
 }
 
 const DAILY_AI_CAP = 20;
@@ -136,6 +150,7 @@ export async function runAiIntake(
   }
 
   // 6. Persist verified suggestions to database
+  let latestSuggestions: CreatedSuggestionItem[] = [];
   if (verified.length > 0) {
     await db.insert(aiSuggestions).values(
       verified.map((v) => ({
@@ -149,6 +164,24 @@ export async function runAiIntake(
       }))
     );
   }
+
+  latestSuggestions = (await db
+    .select({
+      id: aiSuggestions.id,
+      rfqId: aiSuggestions.rfqId,
+      partRef: aiSuggestions.partRef,
+      field: aiSuggestions.field,
+      value: aiSuggestions.value,
+      sourceText: aiSuggestions.sourceText,
+      confidence: aiSuggestions.confidence,
+      status: aiSuggestions.status,
+      decidedAt: aiSuggestions.decidedAt,
+      decidedBy: users.email,
+    })
+    .from(aiSuggestions)
+    .leftJoin(users, eq(aiSuggestions.decidedBy, users.id))
+    .where(eq(aiSuggestions.rfqId, rfqId))
+    .orderBy(desc(aiSuggestions.createdAt))) as CreatedSuggestionItem[];
 
   // 7. Audit log
   await db.insert(auditLog).values({
@@ -171,6 +204,7 @@ export async function runAiIntake(
     path: extractionResult.source,
     verifiedCount: verified.length,
     discarded,
+    suggestions: latestSuggestions,
     message: isCapExceeded
       ? "Daily AI usage cap (20 calls) reached; processed using standard regex parser."
       : undefined,

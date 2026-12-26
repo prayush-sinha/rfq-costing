@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import Papa from "papaparse";
 import ExcelJS from "exceljs";
 import { importPastQuoteRows, queryPastQuotes, ImportResult } from "./import-actions";
+import { StatusBanner } from "@/components/ui/StatusBanner";
 
 export interface PastQuoteItem {
   id: number;
@@ -36,6 +37,7 @@ export function QuotesClient({ initialData, knownMaterials, userRole: _userRole 
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedOutcome, setSelectedOutcome] = useState<string>("all");
   const [selectedMaterial, setSelectedMaterial] = useState<string>("all");
+  const [searchError, setSearchError] = useState<string | null>(null);
   const [isSearching, startSearchTransition] = useTransition();
 
   // Import Modal State
@@ -49,6 +51,7 @@ export function QuotesClient({ initialData, knownMaterials, userRole: _userRole 
   const handleSearch = (newPage = 1) => {
     startSearchTransition(async () => {
       try {
+        setSearchError(null);
         const res = await queryPastQuotes({
           query: searchQuery,
           outcome: selectedOutcome as any,
@@ -58,7 +61,7 @@ export function QuotesClient({ initialData, knownMaterials, userRole: _userRole 
         });
         setData(res as any);
       } catch (err: any) {
-        alert(err?.message || "Search failed");
+        setSearchError(err?.message || "Search failed. Please try again.");
       }
     });
   };
@@ -140,6 +143,14 @@ export function QuotesClient({ initialData, knownMaterials, userRole: _userRole 
 
   return (
     <div className="space-y-6">
+      {searchError && (
+        <StatusBanner
+          variant="error"
+          message={searchError}
+          onDismiss={() => setSearchError(null)}
+        />
+      )}
+
       {/* Header and Import Action */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-zinc-200 pb-4 dark:border-zinc-800">
         <div>

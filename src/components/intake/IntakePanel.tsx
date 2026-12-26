@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { runAiIntake, decideSuggestion, DiscardedField } from "@/app/rfqs/[id]/intake-actions";
 
 export interface SuggestionItem {
@@ -45,6 +46,7 @@ Head of Sourcing & Supply Chain
 Bajaj Auto Limited, Chakan, Pune`;
 
 export function IntakePanel({ rfqId, initialSuggestions, userRole: _userRole }: IntakePanelProps) {
+  const router = useRouter();
   const [emailText, setEmailText] = useState("");
   const [suggestions, setSuggestions] = useState<SuggestionItem[]>(initialSuggestions);
   const [discarded, setDiscarded] = useState<DiscardedField[]>([]);
@@ -74,8 +76,19 @@ export function IntakePanel({ rfqId, initialSuggestions, userRole: _userRole }: 
         if (res.success) {
           setActivePath(res.path);
           setDiscarded(res.discarded);
-          if (res.message) setInfoMessage(res.message);
-          window.location.reload();
+          if (res.suggestions) {
+            setSuggestions(res.suggestions);
+          }
+          if (res.message) {
+            setInfoMessage(res.message);
+          } else {
+            setInfoMessage(
+              `Extracted and verified ${res.verifiedCount} field(s) via ${
+                res.path === "ai" ? "Claude 3.5 Sonnet" : "Deterministic Regex Fallback"
+              }.`
+            );
+          }
+          router.refresh();
         }
       } catch (err: any) {
         setErrorMessage(err?.message || "Failed to extract RFQ fields.");
@@ -91,7 +104,12 @@ export function IntakePanel({ rfqId, initialSuggestions, userRole: _userRole }: 
       setSuggestions((prev) =>
         prev.map((s) => (s.id === id ? { ...s, status: decision } : s))
       );
-      window.location.reload();
+      setInfoMessage(
+        decision === "accepted"
+          ? "Suggestion accepted and applied to RFQ scope."
+          : "Suggestion rejected and logged to audit trail."
+      );
+      router.refresh();
     } catch (err: any) {
       setErrorMessage(err?.message || `Failed to ${decision} suggestion`);
     } finally {

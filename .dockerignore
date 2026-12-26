@@ -1,0 +1,14 @@
+node_modules
+.next
+.git
+.github
+.env
+.env.*
+!.env.example
+*.docx
+*.zip
+graphify-out
+coverage
+.DS_Store
+npm-debug.log*
+tsconfig.tsbuildinfo

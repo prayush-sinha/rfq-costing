@@ -1,6 +1,7 @@
 import { requireUser } from "@/lib/auth/guards";
+import { isDemoModeEnabled } from "@/lib/auth/demo";
 import { db } from "@/db/client";
-import { rfqs, customers, users, parts } from "@/db/schema";
+import { rfqs, customers, users, parts, quotes } from "@/db/schema";
 import { desc, eq, sql } from "drizzle-orm";
 import { Navbar } from "@/components/Navbar";
 import { RfqListClient, RfqListItem } from "./RfqListClient";
@@ -10,9 +11,10 @@ export const dynamic = "force-dynamic";
 
 export default async function RfqsPage() {
   const user = await requireUser();
+  const demoMode = isDemoModeEnabled();
 
-  // Query RFQs and customers in parallel for fast rendering
-  const [rfqRows, customerList] = await Promise.all([
+  // Query RFQs, customers, and pending approvals count in parallel
+  const [rfqRows, customerList, pendingRows] = await Promise.all([
     db
       .select({
         id: rfqs.id,
@@ -32,12 +34,22 @@ export default async function RfqsPage() {
       .groupBy(rfqs.id, customers.name, users.email)
       .orderBy(desc(rfqs.createdAt)),
     db.select().from(customers),
+    db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(quotes)
+      .where(eq(quotes.status, "pending_approval")),
   ]);
+
   const today = todayIST();
+  const pendingApprovalsCount = pendingRows[0]?.count ?? 0;
 
   return (
-    <div className="min-h-screen bg-zinc-50 dark:bg-zinc-950 font-sans">
-      <Navbar user={user} />
+    <div className="min-h-screen bg-slate-50 dark:bg-zinc-950 font-sans">
+      <Navbar
+        user={user}
+        demoMode={demoMode}
+        pendingApprovalsCount={pendingApprovalsCount}
+      />
 
       <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 space-y-6">
         <div>
@@ -47,7 +59,7 @@ export default async function RfqsPage() {
             <span>OEM RFQ Register</span>
           </div>
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">
-            RFQ Pipeline & Estimation Queue
+            RFQ Pipeline &amp; Estimation Queue
           </h1>
           <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400 max-w-3xl">
             Live auto-component quotation inquiries from tier-1 OEMs in Pune and Chakan. Track commercial deadlines, part breakdowns, and dispatch status.
@@ -59,6 +71,7 @@ export default async function RfqsPage() {
           customers={customerList}
           today={today}
           userRole={user.role}
+          pendingApprovalsCount={pendingApprovalsCount}
         />
       </main>
     </div>

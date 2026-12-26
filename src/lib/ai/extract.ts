@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { fallbackExtract } from "./fallback";
+import { logger } from "@/lib/logger";
 
 export interface ExtractedField {
   field: string;
@@ -69,6 +70,7 @@ export class ClaudeExtractor implements Extractor {
   }
 
   async extract(emailText: string): Promise<ExtractorResult> {
+    const start = performance.now();
     // 1. Enforce max input length (20,000 characters)
     const cappedInput = (emailText || "").slice(0, 20000).trim();
     if (!cappedInput) {
@@ -77,8 +79,16 @@ export class ClaudeExtractor implements Extractor {
 
     // 2. Fall back if no API key is configured
     if (!this.client || !this.apiKey) {
+      const fields = fallbackExtract(cappedInput);
+      logger.info("ai intake processed via fallback", {
+        route: "ai.extract",
+        source: "fallback",
+        reason: "no_api_key",
+        fieldCount: fields.length,
+        durationMs: Number((performance.now() - start).toFixed(2)),
+      });
       return {
-        fields: fallbackExtract(cappedInput),
+        fields,
         source: "fallback",
       };
     }
@@ -99,7 +109,15 @@ export class ClaudeExtractor implements Extractor {
 
       const textBlock = response.content.find((b) => b.type === "text");
       if (!textBlock || !textBlock.text) {
-        return { fields: fallbackExtract(cappedInput), source: "fallback" };
+        const fields = fallbackExtract(cappedInput);
+        logger.warn("ai response missing text block, used fallback", {
+          route: "ai.extract",
+          source: "fallback",
+          reason: "empty_response",
+          fieldCount: fields.length,
+          durationMs: Number((performance.now() - start).toFixed(2)),
+        });
+        return { fields, source: "fallback" };
       }
 
       // 4. Parse and validate JSON
@@ -113,8 +131,15 @@ export class ClaudeExtractor implements Extractor {
       const validated = extractedResponseSchema.safeParse(parsed);
 
       if (!validated.success) {
-        console.warn("Claude output failed zod validation:", validated.error);
-        return { fields: fallbackExtract(cappedInput), source: "fallback" };
+        const fields = fallbackExtract(cappedInput);
+        logger.warn("ai output failed schema validation, used fallback", {
+          route: "ai.extract",
+          source: "fallback",
+          reason: "schema_validation_failed",
+          fieldCount: fields.length,
+          durationMs: Number((performance.now() - start).toFixed(2)),
+        });
+        return { fields, source: "fallback" };
       }
 
       const fields: ExtractedField[] = validated.data.map((item) => ({
@@ -125,15 +150,30 @@ export class ClaudeExtractor implements Extractor {
         partRef: item.part_ref,
       }));
 
+      logger.info("ai intake processed via claude", {
+        route: "ai.extract",
+        source: "ai",
+        fieldCount: fields.length,
+        durationMs: Number((performance.now() - start).toFixed(2)),
+      });
+
       return {
         fields,
         source: "ai",
         rawCount: fields.length,
       };
     } catch (error) {
-      console.warn("AI extraction call failed, falling back to heuristic regex:", error);
+      const fields = fallbackExtract(cappedInput);
+      logger.warn("ai extraction failed, fell back to regex parser", {
+        route: "ai.extract",
+        source: "fallback",
+        reason: "api_error",
+        err: error instanceof Error ? error.message : String(error),
+        fieldCount: fields.length,
+        durationMs: Number((performance.now() - start).toFixed(2)),
+      });
       return {
-        fields: fallbackExtract(cappedInput),
+        fields,
         source: "fallback",
       };
     }

@@ -16,6 +16,8 @@
 ## Documentation Navigation
 - 📖 **[PROJECT_OVERVIEW.md](./PROJECT_OVERVIEW.md)** — **Start here!** Understandable project explainer, step-by-step business walkthrough, and detailed real-world costing math breakdown.
 - 📐 **[TDD.md](./TDD.md)** — Technical Design Document (system architecture, invariants, threat model, math proofs).
+- 🛠️ **[RUNBOOK.md](./RUNBOOK.md)** — L2/L3 Production Operations & Incident Triage Runbook (health probes, structured JSON logs, 6 playbooks).
+- 📊 **[Executive Case Study PDF](./docs/Prayush_Sinha_RFQ_Transformation_Case_Study.pdf)** — 5-slide consulting transformation deck (*PwC & Celonis ready*).
 - 🚀 **[deployment.md](./deployment.md)** — Deployment and operational administration guide.
 - 📄 **[TDD.docx](./TDD.docx)** — Candidate submission formatted Word document.
 
@@ -45,19 +47,44 @@ It replaces error-prone, disconnected Microsoft Excel spreadsheets with an audit
 
 ---
 
-## 3. Tech Stack
+## 3. CPQ Architecture & Support Diagnostics
 
-- **Frontend & Server:** Next.js 16.4.5 (App Router with Turbopack), React 19, Tailwind CSS v4
-- **Database & ORM:** PostgreSQL 16 (Neon Serverless with pooling), Drizzle ORM 0.45.4
-- **Precision Math:** `decimal.js` (precision 40, half-up rounding, INR formatting)
-- **Authentication:** Auth.js v5 (Credentials provider, bcrypt hashing, database-backed 5-attempt/15-min lockout, timing-attack protection)
-- **PDF Engine:** `@react-pdf/renderer` with Indian Rupee (₹) symbol support and separate GST breakdown
-- **Testing:** Vitest 5 (143 tests across 26 test suites running against live PostgreSQL)
+For evaluators coming from **Configure-Price-Quote (CPQ)** and **Production Support / SRE** backgrounds, this platform maps directly to enterprise concepts:
+
+| Enterprise Concept | Implementation in `rfq-costing` |
+| :--- | :--- |
+| **Price Books / Rate Masters** | Append-only PostgreSQL rate tables (`rate_materials`, `rate_machines`, `rate_params`) with `effective_from` dates and DB triggers blocking `UPDATE`/`DELETE`. |
+| **Approval Workflows** | Automated `> ₹25,00,000` Sales Head gating (`src/app/approvals/actions.ts`) with mandatory written rejection rationale and batched N+1-free query loading. |
+| **Document Generation** | `@react-pdf/renderer` commercial GST PDFs rendered strictly from immutable `quote_snapshots` rows (`GET /api/quotes/:id/pdf`). |
+| **Live Support & Diagnostics** | In-app `/diagnostics` console showing live DB probe latency, `pg_trigger` enforcement introspection, AI quota/fallback mode, 15-min auth lockouts, and searchable `audit_log`. |
+| **Observability & Tracing** | `GET /api/health` returns `{ status, dbLatencyMs, uptimeSeconds, requestId, checks }`; `src/lib/logger.ts` emits structured JSON logs with automatic secret/PII redaction and `x-request-id` correlation via `src/proxy.ts`. |
+| **Secure Demo Access** | Server-gated 1-click **Estimator** / **Sales Head** sign-in and Navbar role switcher strictly behind `NEXT_PUBLIC_DEMO_MODE=true` (zero password hardcoded in client JS). |
 
 ---
 
-## 4. Quickstart & Local Setup
+## 4. Tech Stack
 
+- **Frontend & Server:** Next.js 16.4.5 (App Router, standalone output, Turbopack), React 19, Tailwind CSS v4, Geist typography
+- **Database & ORM:** PostgreSQL 16 (Neon Serverless or Docker Compose), Drizzle ORM 0.45.4
+- **Precision Math:** `decimal.js` (precision 40, half-up rounding, INR formatting)
+- **Authentication:** Auth.js v5 (Credentials provider, bcrypt hashing, database-backed 5-attempt/15-min lockout, timing-attack protection)
+- **Operations:** Multi-stage `Dockerfile`, `docker-compose.yml` (`postgres` + `db-init` + `app`), structured JSON logging, `RUNBOOK.md`
+- **PDF Engine:** `@react-pdf/renderer` with Indian Rupee (₹) symbol support and separate GST breakdown
+- **Testing & CI:** Vitest 5 (PostgreSQL 16 test suite + logger/demo/health tests) & GitHub Actions CI with `docker-build` check
+
+---
+
+## 5. Quickstart (Docker or Local Node)
+
+### Option A: One-Command Docker Stack (Recommended)
+```bash
+git clone https://github.com/prayush-sinha/rfq-costing.git
+cd rfq-costing
+docker compose up --build
+```
+Starts PostgreSQL 16, runs migrations + seeds via `db-init`, and boots the standalone app with healthchecks at **[http://localhost:3000](http://localhost:3000)** (with 1-click demo role switching enabled).
+
+### Option B: Local Node.js Setup
 ### Prerequisites
 - Node.js v20+ or v22+
 - npm v10+

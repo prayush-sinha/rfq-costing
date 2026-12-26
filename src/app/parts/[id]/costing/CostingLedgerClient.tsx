@@ -2,12 +2,15 @@
 
 import { useState, useMemo } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { saveCosting, repriceWithLatestRates } from "@/lib/quotes/actions";
 import { D, costTier, Breakdown } from "@/lib/costing/engine";
 import { buildRateBook, MissingRateError, RateRows } from "@/lib/costing/rates";
 import { getRoutingSuggestions, logRoutingSuggestionApplied } from "@/lib/ai/routing-actions";
 import { Suggestion } from "@/lib/ai/suggest-routing";
 import { submitQuoteForApproval } from "@/app/approvals/actions";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { StatusBanner } from "@/components/ui/StatusBanner";
 
 export interface PartCostingData {
   id: number;
@@ -67,6 +70,7 @@ export function CostingLedgerClient({
   hasNewerRates,
   userRole,
 }: CostingLedgerClientProps) {
+  const router = useRouter();
   const [currentVersion, setCurrentVersion] = useState(quote.version);
   const [asOfDate, setAsOfDate] = useState(quote.asOfDate);
   const [newerRatesBanner, setNewerRatesBanner] = useState(hasNewerRates);
@@ -122,16 +126,30 @@ export function CostingLedgerClient({
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [conflictError, setConflictError] = useState<string | null>(null);
   const [submittingApproval, setSubmittingApproval] = useState(false);
+  const [showSubmitDialog, setShowSubmitDialog] = useState(false);
+  const [statusBanner, setStatusBanner] = useState<{ variant: "success" | "error" | "info"; message: string } | null>(null);
 
-  const handleSubmitForApproval = async () => {
-    if (!confirm("Submit this quote for managerial approval / commercial release?")) return;
+  const handleSubmitForApproval = () => {
+    setShowSubmitDialog(true);
+  };
+
+  const handleConfirmSubmitForApproval = async () => {
     setSubmittingApproval(true);
+    setStatusBanner(null);
     try {
       const res = await submitQuoteForApproval(quote.id);
-      alert(res.message);
-      window.location.reload();
+      setShowSubmitDialog(false);
+      setStatusBanner({
+        variant: "success",
+        message: res.message,
+      });
+      router.refresh();
     } catch (err: any) {
-      alert(err?.message || "Failed to submit quote");
+      setShowSubmitDialog(false);
+      setStatusBanner({
+        variant: "error",
+        message: err?.message || "Failed to submit quote for approval.",
+      });
     } finally {
       setSubmittingApproval(false);
     }
@@ -348,6 +366,27 @@ export function CostingLedgerClient({
           </p>
         </div>
       )}
+
+      {/* Status Banner */}
+      {statusBanner && (
+        <StatusBanner
+          variant={statusBanner.variant}
+          message={statusBanner.message}
+          onDismiss={() => setStatusBanner(null)}
+        />
+      )}
+
+      {/* Submit for Approval Dialog */}
+      <ConfirmDialog
+        open={showSubmitDialog}
+        title="Submit Quote for Commercial Approval?"
+        description="Quotes with annual value exceeding ₹25,00,000 route automatically to the Sales Head approval queue. Quotes at or below ₹25,00,000 are auto-approved and sealed into an immutable snapshot."
+        details={`${part.rfqNo} • ${part.customerName} • Quote v${currentVersion}`}
+        confirmLabel="Submit Quote"
+        loading={submittingApproval}
+        onConfirm={handleConfirmSubmitForApproval}
+        onCancel={() => setShowSubmitDialog(false)}
+      />
 
       {/* Conflict Error Banner */}
       {conflictError && (

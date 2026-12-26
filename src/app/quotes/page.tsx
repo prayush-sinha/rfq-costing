@@ -4,6 +4,7 @@ import { rateMaterials } from "@/db/schema";
 import { Navbar } from "@/components/Navbar";
 import { QuotesClient } from "./QuotesClient";
 import { queryPastQuotes } from "./import-actions";
+import { isDemoModeEnabled } from "@/lib/auth/demo";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +20,7 @@ export default async function PastQuotesPage() {
 
   return (
     <div className="min-h-screen bg-zinc-50 dark:bg-zinc-950 font-sans">
-      <Navbar user={user} />
+      <Navbar user={user} demoMode={isDemoModeEnabled()} />
 
       <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 space-y-6">
         <QuotesClient

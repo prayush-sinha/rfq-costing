@@ -2,8 +2,11 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { addPart, markWonLost } from "../actions";
 import { dueUrgency } from "@/lib/rfqs/urgency";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { StatusBanner } from "@/components/ui/StatusBanner";
 
 export interface PartItem {
   id: number;
@@ -43,11 +46,15 @@ export function RfqDetailClient({
   today,
   userRole,
 }: RfqDetailClientProps) {
+  const router = useRouter();
   const [showAddPart, setShowAddPart] = useState(false);
   const [showLostModal, setShowLostModal] = useState(false);
+  const [showWonDialog, setShowWonDialog] = useState(false);
+  const [markingWon, setMarkingWon] = useState(false);
   const [lostReason, setLostReason] = useState("");
   const [lostError, setLostError] = useState<string | null>(null);
   const [markingLost, setMarkingLost] = useState(false);
+  const [banner, setBanner] = useState<{ variant: "success" | "error"; message: string } | null>(null);
 
   // New Part Form
   const [partName, setPartName] = useState("");
@@ -64,13 +71,20 @@ export function RfqDetailClient({
   const urgency = dueUrgency(rfq.dueDate, today);
   const isSalesHead = userRole === "sales_head";
 
-  const handleMarkWon = async () => {
-    if (!confirm("Are you sure you want to mark this commercial offer as WON?")) return;
+  const handleConfirmWon = async () => {
+    setMarkingWon(true);
+    setBanner(null);
     try {
       const res = await markWonLost(rfq.id, "won");
-      if (res?.success) window.location.reload();
+      if (res?.success) {
+        setShowWonDialog(false);
+        setBanner({ variant: "success", message: `${rfq.rfqNo} marked as WON.` });
+        router.refresh();
+      }
     } catch (err: any) {
-      alert(err?.message || "Failed to mark won");
+      setBanner({ variant: "error", message: err?.message || "Failed to mark RFQ won." });
+    } finally {
+      setMarkingWon(false);
     }
   };
 
@@ -84,7 +98,8 @@ export function RfqDetailClient({
         setLostError(res.message || "Failed to mark lost");
       } else if (res?.success) {
         setShowLostModal(false);
-        window.location.reload();
+        setBanner({ variant: "success", message: `${rfq.rfqNo} marked as LOST.` });
+        router.refresh();
       }
     } catch (err: any) {
       setLostError(err?.message || "Failed to mark lost");
@@ -115,7 +130,12 @@ export function RfqDetailClient({
         setPartError(res.message || "Failed to add part");
       } else if (res.success) {
         setShowAddPart(false);
-        window.location.reload();
+        setPartName("");
+        setGrossWtKg("");
+        setAnnualVolume("");
+        setDrawingRef("");
+        setBanner({ variant: "success", message: "Part added to RFQ scope." });
+        router.refresh();
       }
     } catch (err: any) {
       setPartError(err?.message || "Failed to add part");
@@ -126,6 +146,26 @@ export function RfqDetailClient({
 
   return (
     <div className="space-y-6">
+      {banner && (
+        <StatusBanner
+          variant={banner.variant}
+          message={banner.message}
+          onDismiss={() => setBanner(null)}
+        />
+      )}
+
+      {/* Confirm Won Dialog */}
+      <ConfirmDialog
+        open={showWonDialog}
+        title="Mark Commercial Offer as Won?"
+        description="Confirm that the customer has awarded this RFQ. The outcome will be recorded permanently in the commercial register."
+        details={`${rfq.rfqNo} • ${rfq.customerName}`}
+        confirmLabel="Confirm Won"
+        loading={markingWon}
+        onConfirm={handleConfirmWon}
+        onCancel={() => setShowWonDialog(false)}
+      />
+
       {/* RFQ Meta Card */}
       <div className="rounded-xl border border-zinc-200 bg-white p-6 dark:border-zinc-800 dark:bg-zinc-900 shadow-sm space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-zinc-200 pb-4 dark:border-zinc-800">
@@ -146,7 +186,7 @@ export function RfqDetailClient({
           {isSalesHead && (rfq.status === "estimating" || rfq.status === "sent") && (
             <div className="flex items-center gap-2">
               <button
-                onClick={handleMarkWon}
+                onClick={() => setShowWonDialog(true)}
                 className="rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 transition-colors shadow-sm"
               >
                 ✓ Mark Won

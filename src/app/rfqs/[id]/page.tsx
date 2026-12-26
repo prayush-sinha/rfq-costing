@@ -9,6 +9,7 @@ import { RfqDetailClient, PartItem, RfqDetailData } from "./RfqDetailClient";
 import { todayIST } from "@/lib/rfqs/urgency";
 import { IntakePanel } from "@/components/intake/IntakePanel";
 import { getAiSuggestions } from "./intake-actions";
+import { isDemoModeEnabled } from "@/lib/auth/demo";
 
 export const dynamic = "force-dynamic";
 
@@ -93,7 +94,7 @@ export default async function RfqDetailPage({ params }: PageProps) {
 
   return (
     <div className="min-h-screen bg-zinc-50 dark:bg-zinc-950 font-sans">
-      <Navbar user={user} />
+      <Navbar user={user} demoMode={isDemoModeEnabled()} />
 
       <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 space-y-6">
         <div className="flex items-center gap-2 text-xs font-mono text-zinc-500 uppercase">

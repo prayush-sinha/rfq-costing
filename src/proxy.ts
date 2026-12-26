@@ -3,6 +3,10 @@ import type { NextRequest } from "next/server";
 
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
+  const requestId = request.headers.get("x-request-id") || globalThis.crypto.randomUUID();
+
+  const forwardedHeaders = new Headers(request.headers);
+  forwardedHeaders.set("x-request-id", requestId);
 
   // Allow public routes and static assets
   if (
@@ -12,7 +16,11 @@ export function proxy(request: NextRequest) {
     pathname.startsWith("/_next") ||
     pathname === "/favicon.ico"
   ) {
-    return NextResponse.next();
+    const res = NextResponse.next({
+      request: { headers: forwardedHeaders },
+    });
+    res.headers.set("x-request-id", requestId);
+    return res;
   }
 
   // Check for session cookie (handles both dev and prod secure cookie names)
@@ -27,10 +35,16 @@ export function proxy(request: NextRequest) {
     if (pathname !== "/") {
       loginUrl.searchParams.set("callbackUrl", pathname);
     }
-    return NextResponse.redirect(loginUrl);
+    const res = NextResponse.redirect(loginUrl);
+    res.headers.set("x-request-id", requestId);
+    return res;
   }
 
-  return NextResponse.next();
+  const res = NextResponse.next({
+    request: { headers: forwardedHeaders },
+  });
+  res.headers.set("x-request-id", requestId);
+  return res;
 }
 
 export const config = {

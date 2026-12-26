@@ -2,7 +2,10 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { approveQuote, rejectQuote, markQuoteSent, QuoteReviewItem } from "./actions";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { StatusBanner } from "@/components/ui/StatusBanner";
 
 interface ApprovalsClientProps {
   quotes: QuoteReviewItem[];
@@ -10,13 +13,15 @@ interface ApprovalsClientProps {
 }
 
 export function ApprovalsClient({ quotes: initialQuotes, userRole }: ApprovalsClientProps) {
+  const router = useRouter();
   const [quotes, setQuotes] = useState<QuoteReviewItem[]>(initialQuotes);
   const [filter, setFilter] = useState<"all" | "pending_approval" | "approved" | "rejected" | "sent">("pending_approval");
   const [showRejectModal, setShowRejectModal] = useState(false);
   const [selectedQuoteId, setSelectedQuoteId] = useState<number | null>(null);
   const [rejectionReason, setRejectionReason] = useState("");
   const [processing, setProcessing] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [banner, setBanner] = useState<{ variant: "success" | "error" | "warning" | "info"; message: string } | null>(null);
+  const [confirmAction, setConfirmAction] = useState<{ kind: "approve" | "send"; quote: QuoteReviewItem } | null>(null);
 
   const isSalesHead = userRole === "sales_head";
 
@@ -28,28 +33,62 @@ export function ApprovalsClient({ quotes: initialQuotes, userRole }: ApprovalsCl
     return q.status === filter;
   });
 
-  const pendingCount = quotes.filter((q) => q.status === "pending_approval").length;
+  const pendingQuotes = quotes.filter((q) => q.status === "pending_approval");
+  const pendingCount = pendingQuotes.length;
+  const pendingValue = pendingQuotes.reduce((acc, q) => acc + Number(q.annualValue || 0), 0);
+  const approvedCount = quotes.filter((q) => q.status === "approved").length;
+  const sentCount = quotes.filter((q) => q.status === "sent").length;
 
-  const handleApprove = async (quoteId: number) => {
+  const handleRequestApprove = (quote: QuoteReviewItem) => {
     if (!isSalesHead) {
-      alert("Only the Sales Head can approve commercial quotations.");
+      setBanner({ variant: "warning", message: "Only the Sales Head can approve commercial quotations." });
       return;
     }
-    if (!confirm("Are you sure you want to approve this commercial quotation? This will create an immutable snapshot.")) {
-      return;
-    }
+    setConfirmAction({ kind: "approve", quote });
+  };
 
+  const handleRequestSend = (quote: QuoteReviewItem) => {
+    if (!isSalesHead) {
+      setBanner({ variant: "warning", message: "Only the Sales Head can mark quotations as sent." });
+      return;
+    }
+    setConfirmAction({ kind: "send", quote });
+  };
+
+  const handleConfirmAction = async () => {
+    if (!confirmAction) return;
+    const { kind, quote } = confirmAction;
     setProcessing(true);
-    setErrorMessage(null);
+    setBanner(null);
     try {
-      const res = await approveQuote(quoteId);
-      if (res.success) {
-        setQuotes((prev) =>
-          prev.map((q) => (q.id === quoteId ? { ...q, status: "approved" } : q))
-        );
+      if (kind === "approve") {
+        const res = await approveQuote(quote.id);
+        if (res.success) {
+          setQuotes((prev) =>
+            prev.map((q) => (q.id === quote.id ? { ...q, status: "approved" } : q))
+          );
+          setBanner({
+            variant: "success",
+            message: `Quote ${quote.rfqNo} approved and sealed into an immutable PostgreSQL snapshot.`,
+          });
+          router.refresh();
+        }
+      } else {
+        const res = await markQuoteSent(quote.id);
+        if (res.success) {
+          setQuotes((prev) =>
+            prev.map((q) => (q.id === quote.id ? { ...q, status: "sent" } : q))
+          );
+          setBanner({
+            variant: "success",
+            message: `Quote ${quote.rfqNo} marked as dispatched to ${quote.customerName}.`,
+          });
+          router.refresh();
+        }
       }
+      setConfirmAction(null);
     } catch (err: any) {
-      setErrorMessage(err.message || "Failed to approve quote");
+      setBanner({ variant: "error", message: err?.message || `Failed to ${kind} quote.` });
     } finally {
       setProcessing(false);
     }
@@ -66,7 +105,7 @@ export function ApprovalsClient({ quotes: initialQuotes, userRole }: ApprovalsCl
     if (!selectedQuoteId || !rejectionReason.trim()) return;
 
     setProcessing(true);
-    setErrorMessage(null);
+    setBanner(null);
     try {
       const res = await rejectQuote(selectedQuoteId, rejectionReason);
       if (res.success) {
@@ -79,34 +118,14 @@ export function ApprovalsClient({ quotes: initialQuotes, userRole }: ApprovalsCl
         );
         setShowRejectModal(false);
         setRejectionReason("");
+        setBanner({
+          variant: "info",
+          message: "Quote returned to Draft with recorded rejection rationale.",
+        });
+        router.refresh();
       }
     } catch (err: any) {
-      setErrorMessage(err.message || "Failed to reject quote");
-    } finally {
-      setProcessing(false);
-    }
-  };
-
-  const handleMarkSent = async (quoteId: number) => {
-    if (!isSalesHead) {
-      alert("Only Sales Head can mark quotes as sent.");
-      return;
-    }
-    if (!confirm("Confirm marking this commercial quotation as sent to customer?")) {
-      return;
-    }
-
-    setProcessing(true);
-    setErrorMessage(null);
-    try {
-      const res = await markQuoteSent(quoteId);
-      if (res.success) {
-        setQuotes((prev) =>
-          prev.map((q) => (q.id === quoteId ? { ...q, status: "sent" } : q))
-        );
-      }
-    } catch (err: any) {
-      setErrorMessage(err.message || "Failed to mark quote sent");
+      setBanner({ variant: "error", message: err?.message || "Failed to reject quote." });
     } finally {
       setProcessing(false);
     }
@@ -145,10 +164,48 @@ export function ApprovalsClient({ quotes: initialQuotes, userRole }: ApprovalsCl
         </div>
       </div>
 
-      {errorMessage && (
-        <div className="rounded-lg bg-red-50 p-3 text-xs text-red-700 border border-red-200 dark:bg-red-950/40 dark:border-red-900 dark:text-red-400">
-          {errorMessage}
+      {/* Governance Summary Strip */}
+      <section aria-label="Approval Governance Summary" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="rounded-xl border border-zinc-200 bg-white p-4 shadow-xs dark:border-zinc-800 dark:bg-zinc-900">
+          <div className="text-[11px] font-mono uppercase tracking-wider text-zinc-500">
+            Pending Executive Review
+          </div>
+          <div className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-amber-600 dark:text-amber-400">
+            {pendingCount}
+          </div>
         </div>
+        <div className="rounded-xl border border-zinc-200 bg-white p-4 shadow-xs dark:border-zinc-800 dark:bg-zinc-900">
+          <div className="text-[11px] font-mono uppercase tracking-wider text-zinc-500">
+            Pending Annual Value
+          </div>
+          <div className="mt-1.5 text-xl font-bold font-mono tabular-nums text-zinc-900 dark:text-zinc-100">
+            ₹{pendingValue.toLocaleString("en-IN", { maximumFractionDigits: 0 })}
+          </div>
+        </div>
+        <div className="rounded-xl border border-zinc-200 bg-white p-4 shadow-xs dark:border-zinc-800 dark:bg-zinc-900">
+          <div className="text-[11px] font-mono uppercase tracking-wider text-zinc-500">
+            Approved &amp; Sealed
+          </div>
+          <div className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+            {approvedCount}
+          </div>
+        </div>
+        <div className="rounded-xl border border-zinc-200 bg-white p-4 shadow-xs dark:border-zinc-800 dark:bg-zinc-900">
+          <div className="text-[11px] font-mono uppercase tracking-wider text-zinc-500">
+            Dispatched / Sent
+          </div>
+          <div className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-blue-600 dark:text-blue-400">
+            {sentCount}
+          </div>
+        </div>
+      </section>
+
+      {banner && (
+        <StatusBanner
+          variant={banner.variant}
+          message={banner.message}
+          onDismiss={() => setBanner(null)}
+        />
       )}
 
       {/* Quote Review List */}
@@ -207,12 +264,20 @@ export function ApprovalsClient({ quotes: initialQuotes, userRole }: ApprovalsCl
                     <span className="font-mono text-zinc-500 uppercase text-[10px]">
                       Commercial Value Threshold:
                     </span>
-                    <span className="inline-flex items-center rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-950 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
-                      &gt; ₹25,00,000 Gate
-                    </span>
+                    {q.needsHeadApproval ? (
+                      <span className="inline-flex items-center rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-950 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                        &gt; ₹25,00,000 Executive Gate
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                        ≤ ₹25,00,000 Standard Auto-Tier
+                      </span>
+                    )}
                   </div>
                   <div className="text-xs text-zinc-600 dark:text-zinc-400 mt-0.5">
-                    Requires formal sign-off by Sales Head prior to commercial release.
+                    {q.needsHeadApproval
+                      ? "Requires formal sign-off by Sales Head prior to commercial release."
+                      : "Eligible for estimator direct approval and snapshot sealing."}
                   </div>
                 </div>
 
@@ -223,7 +288,7 @@ export function ApprovalsClient({ quotes: initialQuotes, userRole }: ApprovalsCl
                       <button
                         type="button"
                         disabled={processing || !isSalesHead}
-                        onClick={() => handleApprove(q.id)}
+                        onClick={() => handleRequestApprove(q)}
                         className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 transition-colors shadow-xs"
                         title={!isSalesHead ? "Sales Head role required to approve" : undefined}
                       >
@@ -255,7 +320,7 @@ export function ApprovalsClient({ quotes: initialQuotes, userRole }: ApprovalsCl
                         <button
                           type="button"
                           disabled={processing}
-                          onClick={() => handleMarkSent(q.id)}
+                          onClick={() => handleRequestSend(q)}
                           className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50 transition-colors shadow-xs"
                         >
                           ✉ Mark Sent
@@ -309,6 +374,34 @@ export function ApprovalsClient({ quotes: initialQuotes, userRole }: ApprovalsCl
           ))}
         </div>
       )}
+
+      {/* Confirm Approve / Send Dialog */}
+      <ConfirmDialog
+        open={confirmAction !== null}
+        title={
+          confirmAction?.kind === "approve"
+            ? "Approve & Seal Commercial Quote?"
+            : "Mark Quotation as Sent?"
+        }
+        description={
+          confirmAction?.kind === "approve"
+            ? "Approving permanently seals the costing payload and rate references into an immutable PostgreSQL snapshot. Post-approval edits are blocked by a database trigger."
+            : "Confirm that the official sealed PDF quotation has been formally dispatched to the OEM customer."
+        }
+        details={
+          confirmAction
+            ? `${confirmAction.quote.rfqNo} • ${confirmAction.quote.customerName} • ₹${Number(
+                confirmAction.quote.annualValue
+              ).toLocaleString("en-IN", { minimumFractionDigits: 2 })}/yr`
+            : undefined
+        }
+        confirmLabel={
+          confirmAction?.kind === "approve" ? "Approve & Seal Snapshot" : "Confirm Dispatched"
+        }
+        loading={processing}
+        onConfirm={handleConfirmAction}
+        onCancel={() => setConfirmAction(null)}
+      />
 
       {/* Reject Modal */}
       {showRejectModal && (

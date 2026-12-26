@@ -1,8 +1,10 @@
 import { notFound } from "next/navigation";
+import Link from "next/link";
 import { requireUser } from "@/lib/auth/guards";
+import { isDemoModeEnabled } from "@/lib/auth/demo";
 import { db } from "@/db/client";
 import { parts, rfqs, customers, routingOps, quotePartTiers, rateMaterials, rateMachines, rateParams } from "@/db/schema";
-import { eq, asc } from "drizzle-orm";
+import { eq, asc, and } from "drizzle-orm";
 import { Navbar } from "@/components/Navbar";
 import { CostingLedgerClient, PartCostingData, QuoteCostingData, InitialOp, InitialTier } from "./CostingLedgerClient";
 import { todayIST } from "@/lib/rfqs/urgency";
@@ -80,7 +82,7 @@ export default async function PartCostingPage({ params }: PageProps) {
         marginPct: quotePartTiers.marginPct,
       })
       .from(quotePartTiers)
-      .where(eq(quotePartTiers.quoteId, quote.id))
+      .where(and(eq(quotePartTiers.quoteId, quote.id), eq(quotePartTiers.partId, partId)))
       .orderBy(asc(quotePartTiers.tierNo)),
     db.select().from(rateMaterials),
     db.select().from(rateMachines),
@@ -133,13 +135,13 @@ export default async function PartCostingPage({ params }: PageProps) {
 
   return (
     <div className="min-h-screen bg-zinc-50 dark:bg-zinc-950 font-sans pb-16">
-      <Navbar user={user} />
+      <Navbar user={user} demoMode={isDemoModeEnabled()} />
 
       <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 space-y-6">
         <div className="flex items-center gap-2 text-xs font-mono text-zinc-500 uppercase">
-          <a href={`/rfqs/${part.rfqId}`} className="hover:underline">
+          <Link href={`/rfqs/${part.rfqId}`} className="hover:underline">
             ← Back to {part.rfqNo}
-          </a>
+          </Link>
           <span>•</span>
           <span>Part Costing Ledger</span>
           <span>•</span>

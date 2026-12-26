@@ -7,6 +7,7 @@ import { requireRole } from "@/lib/auth/guards";
 import { eq, and, sql, inArray } from "drizzle-orm";
 import { todayIST } from "@/lib/rfqs/urgency";
 import { ConflictError } from "./errors";
+import { logger } from "@/lib/logger";
 import { z } from "zod";
 
 const saveOpSchema = z.object({
@@ -103,6 +104,12 @@ export async function saveCosting(rawInput: SaveCostingInput): Promise<{ version
       .returning({ version: quotes.version });
 
     if (!updateResult || updateResult.length === 0) {
+      logger.warn("save costing optimistic lock conflict", {
+        route: "quotes.saveCosting",
+        quoteId: input.quoteId,
+        expectedVersion: input.expectedVersion,
+        status: 409,
+      });
       throw new ConflictError();
     }
 
@@ -167,6 +174,14 @@ export async function saveCosting(rawInput: SaveCostingInput): Promise<{ version
         newVersion: nextVer,
         partIds: partList.map((p) => p.partId),
       },
+    });
+
+    logger.info("quote costing saved", {
+      route: "quotes.saveCosting",
+      quoteId: input.quoteId,
+      previousVersion: input.expectedVersion,
+      newVersion: nextVer,
+      partCount: partList.length,
     });
 
     return nextVer;

@@ -16,11 +16,12 @@ import {
   rateMachines,
   rateParams,
 } from "@/db/schema";
-import { eq, and, sql, desc } from "drizzle-orm";
+import { eq, and, sql, desc, inArray } from "drizzle-orm";
 import { annualValue, needsApproval } from "@/lib/quotes/approval";
 import { buildRateBook } from "@/lib/costing/rates";
 import { D } from "@/lib/costing/engine";
 import { pricePart } from "@/lib/costing/price-part";
+import { logger } from "@/lib/logger";
 import { revalidatePath } from "next/cache";
 
 export interface QuoteReviewItem {
@@ -154,6 +155,14 @@ export async function submitQuoteForApproval(quoteId: number) {
         },
       });
 
+      logger.info("quote submitted for approval", {
+        route: "approvals.submit",
+        quoteId: quote.id,
+        status: "pending_approval",
+        annualValue: totalAnnual.toFixed(2),
+        requiresApproval: true,
+      });
+
       return {
         success: true,
         status: "pending_approval" as const,
@@ -186,6 +195,14 @@ export async function submitQuoteForApproval(quoteId: number) {
           threshold: "2500000",
           requiresApproval: false,
         },
+      });
+
+      logger.info("quote auto-approved and sealed", {
+        route: "approvals.submit",
+        quoteId: quote.id,
+        status: "approved",
+        annualValue: totalAnnual.toFixed(2),
+        requiresApproval: false,
       });
 
       return {
@@ -231,7 +248,13 @@ export async function approveQuote(quoteId: number) {
 
     // Idempotency: if already approved, return without error
     if (quote.status === "approved") {
-      return { success: true, status: "approved" as const };
+      logger.info("quote approved and sealed", {
+      route: "approvals.approve",
+      quoteId: quote.id,
+      status: "approved",
+    });
+
+    return { success: true, status: "approved" as const };
     }
 
     if (quote.status !== "pending_approval") {
@@ -268,6 +291,12 @@ export async function approveQuote(quoteId: number) {
       entity: "quote",
       entityId: String(quote.id),
       detail: { approvedBy: user.email },
+    });
+
+    logger.info("quote approved and sealed", {
+      route: "approvals.approve",
+      quoteId: quote.id,
+      status: "approved",
     });
 
     return { success: true, status: "approved" as const };
@@ -329,6 +358,12 @@ export async function rejectQuote(quoteId: number, reason: string) {
       detail: { reason: reason.trim(), rejectedBy: user.email },
     });
 
+    logger.info("quote rejected and returned to draft", {
+      route: "approvals.reject",
+      quoteId: quote.id,
+      status: "draft",
+    });
+
     return { success: true, status: "draft" as const };
   }).finally(() => {
     try {
@@ -386,6 +421,13 @@ export async function markQuoteSent(quoteId: number) {
       entity: "quote",
       entityId: String(quote.id),
       detail: { rfqId: quote.rfq_id, markedSentBy: user.email },
+    });
+
+    logger.info("quote marked sent", {
+      route: "approvals.markSent",
+      quoteId: quote.id,
+      rfqId: quote.rfq_id,
+      status: "sent",
     });
 
     return { success: true, status: "sent" as const };
@@ -531,82 +573,123 @@ async function generateQuoteSnapshotInTx(
 export async function getQuotesForReview(): Promise<QuoteReviewItem[]> {
   await requireUser();
 
-  const rows = await db
-    .select({
-      id: quotes.id,
-      rfqId: quotes.rfqId,
-      rfqNo: rfqs.rfqNo,
-      customerName: customers.name,
-      dueDate: rfqs.dueDate,
-      asOfDate: quotes.asOfDate,
-      version: quotes.version,
-      status: quotes.status,
-      rejectionReason: quotes.rejectionReason,
-      approvedAt: quotes.approvedAt,
-      approvedBy: users.email,
-    })
-    .from(quotes)
-    .innerJoin(rfqs, eq(quotes.rfqId, rfqs.id))
-    .innerJoin(customers, eq(rfqs.customerId, customers.id))
-    .leftJoin(users, eq(quotes.approvedBy, users.id))
-    .orderBy(desc(quotes.createdAt));
+  const [rows, materials, machines, params] = await Promise.all([
+    db
+      .select({
+        id: quotes.id,
+        rfqId: quotes.rfqId,
+        rfqNo: rfqs.rfqNo,
+        customerName: customers.name,
+        dueDate: rfqs.dueDate,
+        asOfDate: quotes.asOfDate,
+        version: quotes.version,
+        status: quotes.status,
+        rejectionReason: quotes.rejectionReason,
+        approvedAt: quotes.approvedAt,
+        approvedBy: users.email,
+      })
+      .from(quotes)
+      .innerJoin(rfqs, eq(quotes.rfqId, rfqs.id))
+      .innerJoin(customers, eq(rfqs.customerId, customers.id))
+      .leftJoin(users, eq(quotes.approvedBy, users.id))
+      .orderBy(desc(quotes.createdAt)),
+    db.select().from(rateMaterials),
+    db.select().from(rateMachines),
+    db.select().from(rateParams),
+  ]);
 
-  const rateRows = {
-    materials: await db.select().from(rateMaterials),
-    machines: await db.select().from(rateMachines),
-    params: await db.select().from(rateParams),
-  };
+  if (rows.length === 0) {
+    return [];
+  }
 
-  const items: QuoteReviewItem[] = [];
+  const rateRows = { materials, machines, params };
+  const quoteIds = rows.map((r) => r.id);
+  const rfqIds = Array.from(new Set(rows.map((r) => r.rfqId)));
 
-  for (const r of rows) {
-    const partCountRes = await db
-      .select({ count: sql<number>`count(*)::int` })
-      .from(parts)
-      .where(eq(parts.rfqId, r.rfqId));
+  // Batch-fetch parts, snapshots, and tiers in parallel (eliminates N+1 waterfall)
+  const [allParts, allSnapshots, allTiers] = await Promise.all([
+    db.select().from(parts).where(inArray(parts.rfqId, rfqIds)),
+    db
+      .select({
+        quoteId: quoteSnapshots.quoteId,
+        snapshotNo: quoteSnapshots.snapshotNo,
+        payload: quoteSnapshots.payload,
+      })
+      .from(quoteSnapshots)
+      .where(inArray(quoteSnapshots.quoteId, quoteIds))
+      .orderBy(desc(quoteSnapshots.snapshotNo)),
+    db
+      .select()
+      .from(quotePartTiers)
+      .where(inArray(quotePartTiers.quoteId, quoteIds))
+      .orderBy(quotePartTiers.tierNo),
+  ]);
 
+  const partIds = allParts.map((p) => p.id);
+  const allOps =
+    partIds.length > 0
+      ? await db
+          .select()
+          .from(routingOps)
+          .where(inArray(routingOps.partId, partIds))
+          .orderBy(routingOps.seq)
+      : [];
+
+  // Index batched results into Maps for O(1) lookup
+  const partsByRfq = new Map<number, (typeof allParts)[number][]>();
+  for (const p of allParts) {
+    const list = partsByRfq.get(p.rfqId);
+    if (list) list.push(p);
+    else partsByRfq.set(p.rfqId, [p]);
+  }
+
+  const latestSnapshotByQuote = new Map<number, (typeof allSnapshots)[number]["payload"]>();
+  for (const s of allSnapshots) {
+    // Ordered by snapshotNo DESC so first seen per quoteId is the latest
+    if (!latestSnapshotByQuote.has(s.quoteId)) {
+      latestSnapshotByQuote.set(s.quoteId, s.payload);
+    }
+  }
+
+  const tiersByQuotePart = new Map<string, (typeof allTiers)[number][]>();
+  for (const t of allTiers) {
+    const key = `${t.quoteId}:${t.partId}`;
+    const list = tiersByQuotePart.get(key);
+    if (list) list.push(t);
+    else tiersByQuotePart.set(key, [t]);
+  }
+
+  const opsByPart = new Map<number, (typeof allOps)[number][]>();
+  for (const o of allOps) {
+    const list = opsByPart.get(o.partId);
+    if (list) list.push(o);
+    else opsByPart.set(o.partId, [o]);
+  }
+
+  return rows.map((r) => {
+    const rParts = partsByRfq.get(r.rfqId) ?? [];
     let realTotal = new D(0);
 
-    // 1. If snapshot exists, read exact sealed tier-2 price from snapshot payload
-    const snapRows = await db
-      .select({ payload: quoteSnapshots.payload })
-      .from(quoteSnapshots)
-      .where(eq(quoteSnapshots.quoteId, r.id))
-      .orderBy(desc(quoteSnapshots.snapshotNo))
-      .limit(1);
-
-    if (snapRows.length > 0 && snapRows[0].payload) {
-      const snapPayload = snapRows[0].payload as any;
-      if (Array.isArray(snapPayload.parts)) {
-        for (const p of snapPayload.parts) {
-          const t2 = p.tiers?.find((t: any) => t.tierNo === 2) || p.tiers?.[0];
-          const price = t2?.breakdown?.price;
-          if (price && p.annualVolume) {
-            realTotal = realTotal.plus(new D(price).times(p.annualVolume));
-          }
+    // 1. If sealed snapshot exists, read exact frozen tier-2 price from snapshot payload
+    const snapPayload = latestSnapshotByQuote.get(r.id) as any;
+    if (snapPayload && Array.isArray(snapPayload.parts)) {
+      for (const p of snapPayload.parts) {
+        const t2 = p.tiers?.find((t: any) => t.tierNo === 2) || p.tiers?.[0];
+        const price = t2?.breakdown?.price;
+        if (price && p.annualVolume) {
+          realTotal = realTotal.plus(new D(price).times(p.annualVolume));
         }
       }
     } else {
-      // 2. Otherwise calculate real Tier-2 annual value using quotePartTiers, routingOps, and rateBook
+      // 2. Otherwise calculate real Tier-2 annual value from batched tiers, ops, and rateBook
       try {
         const rateBook = buildRateBook(rateRows, r.asOfDate);
-        const rParts = await db.select().from(parts).where(eq(parts.rfqId, r.rfqId));
         for (const p of rParts) {
-          const pTiers = await db
-            .select()
-            .from(quotePartTiers)
-            .where(and(eq(quotePartTiers.quoteId, r.id), eq(quotePartTiers.partId, p.id)))
-            .orderBy(quotePartTiers.tierNo);
-
+          const pTiers = tiersByQuotePart.get(`${r.id}:${p.id}`) ?? [];
           const tier2 = pTiers.find((t) => t.tierNo === 2) || pTiers[0];
           if (!tier2) continue;
 
-          const pOps = await db
-            .select()
-            .from(routingOps)
-            .where(eq(routingOps.partId, p.id))
-            .orderBy(routingOps.seq);
-
+          const pOps = opsByPart.get(p.id) ?? [];
           if (pOps.length === 0) continue;
 
           const priced = pricePart(p, pOps, [tier2], rateBook);
@@ -617,15 +700,11 @@ export async function getQuotesForReview(): Promise<QuoteReviewItem[]> {
       }
     }
 
-    const needsHeadApproval = needsApproval(realTotal);
-
-    items.push({
+    return {
       ...r,
       annualValue: realTotal.toFixed(2),
-      needsHeadApproval,
-      partsCount: partCountRes[0]?.count || 0,
-    });
-  }
-
-  return items;
+      needsHeadApproval: needsApproval(realTotal),
+      partsCount: rParts.length,
+    };
+  });
 }

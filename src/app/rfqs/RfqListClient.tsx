@@ -2,8 +2,10 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { createRfq } from "./actions";
 import { dueUrgency } from "@/lib/rfqs/urgency";
+import { StatusBanner } from "@/components/ui/StatusBanner";
 
 export interface RfqListItem {
   id: number;
@@ -27,6 +29,7 @@ interface RfqListClientProps {
   customers: CustomerOption[];
   today: string;
   userRole: "estimator" | "sales_head";
+  pendingApprovalsCount?: number;
 }
 
 export function RfqListClient({
@@ -34,10 +37,13 @@ export function RfqListClient({
   customers,
   today,
   userRole: _userRole,
+  pendingApprovalsCount = 0,
 }: RfqListClientProps) {
+  const router = useRouter();
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [banner, setBanner] = useState<{ variant: "success" | "error"; message: string } | null>(null);
 
   // Create form state
   const [newRfqNo, setNewRfqNo] = useState("");
@@ -72,9 +78,11 @@ export function RfqListClient({
       if ("error" in res) {
         setFormError(res.message || "Failed to create RFQ");
       } else if (res.success) {
+        const createdNo = newRfqNo;
         setShowCreateModal(false);
         setNewRfqNo("");
-        window.location.reload();
+        setBanner({ variant: "success", message: `RFQ ${createdNo} registered and queued for estimation.` });
+        router.refresh();
       }
     } catch (err: any) {
       setFormError(err?.message || "Failed to create RFQ");
@@ -91,8 +99,92 @@ export function RfqListClient({
     lost: rfqs.filter((r) => r.status === "lost").length,
   };
 
+  const activeUrgentCount = rfqs.filter((r) => {
+    if (r.status === "won" || r.status === "lost") return false;
+    const u = dueUrgency(r.dueDate, today);
+    return u === "overdue" || u === "due_soon";
+  }).length;
+  const overdueCount = rfqs.filter(
+    (r) => r.status !== "won" && r.status !== "lost" && dueUrgency(r.dueDate, today) === "overdue"
+  ).length;
+  const totalPipelineVolume = rfqs.reduce((acc, r) => acc + (r.totalAnnualVolume || 0), 0);
+
   return (
     <div className="space-y-6">
+      {banner && (
+        <StatusBanner
+          variant={banner.variant}
+          message={banner.message}
+          onDismiss={() => setBanner(null)}
+        />
+      )}
+
+      {/* Executive KPI Command Strip */}
+      <section aria-label="RFQ Pipeline Metrics" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="rounded-xl border border-zinc-200 bg-white p-4 shadow-xs dark:border-zinc-800 dark:bg-zinc-900">
+          <div className="text-[11px] font-mono uppercase tracking-wider text-zinc-500">
+            Active RFQs
+          </div>
+          <div className="mt-1.5 flex items-baseline gap-2">
+            <span className="text-2xl font-bold font-mono tabular-nums text-zinc-900 dark:text-zinc-100">
+              {statusCounts.estimating}
+            </span>
+            <span className="text-xs text-zinc-500">of {statusCounts.all} total</span>
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-zinc-200 bg-white p-4 shadow-xs dark:border-zinc-800 dark:bg-zinc-900">
+          <div className="text-[11px] font-mono uppercase tracking-wider text-zinc-500">
+            SLA Urgency Alerts
+          </div>
+          <div className="mt-1.5 flex items-baseline gap-2">
+            <span
+              className={`text-2xl font-bold font-mono tabular-nums ${
+                overdueCount > 0
+                  ? "text-red-600 dark:text-red-400"
+                  : activeUrgentCount > 0
+                  ? "text-amber-600 dark:text-amber-400"
+                  : "text-emerald-600 dark:text-emerald-400"
+              }`}
+            >
+              {activeUrgentCount}
+            </span>
+            <span className="text-xs text-zinc-500">
+              {overdueCount > 0 ? `${overdueCount} overdue` : activeUrgentCount > 0 ? "due soon" : "all on track"}
+            </span>
+          </div>
+        </div>
+
+        <Link
+          href="/approvals"
+          className="group rounded-xl border border-zinc-200 bg-white p-4 shadow-xs hover:border-amber-400 transition-colors dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-amber-600"
+        >
+          <div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-wider text-zinc-500">
+            <span>Pending &gt;₹25L Approvals</span>
+            <span className="text-amber-600 dark:text-amber-400 group-hover:translate-x-0.5 transition-transform">→</span>
+          </div>
+          <div className="mt-1.5 flex items-baseline gap-2">
+            <span className="text-2xl font-bold font-mono tabular-nums text-zinc-900 dark:text-zinc-100">
+              {pendingApprovalsCount}
+            </span>
+            <span className="text-xs text-zinc-500">
+              {pendingApprovalsCount > 0 ? "awaiting Sales Head" : "queue clear"}
+            </span>
+          </div>
+        </Link>
+
+        <div className="rounded-xl border border-zinc-200 bg-white p-4 shadow-xs dark:border-zinc-800 dark:bg-zinc-900">
+          <div className="text-[11px] font-mono uppercase tracking-wider text-zinc-500">
+            Pipeline Annual Volume
+          </div>
+          <div className="mt-1.5 flex items-baseline gap-2">
+            <span className="text-2xl font-bold font-mono tabular-nums text-zinc-900 dark:text-zinc-100">
+              {totalPipelineVolume.toLocaleString("en-IN")}
+            </span>
+            <span className="text-xs text-zinc-500">pcs/yr</span>
+          </div>
+        </div>
+      </section>
       {/* Controls Bar */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4">
         {/* Status Filter Chips */}
